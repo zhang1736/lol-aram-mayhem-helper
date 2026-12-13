@@ -52,9 +52,9 @@ def current_tier_badge_size(client_width: int,
 
 def bench_tier_badge_size(client_width: int,
                           client_height: int) -> tuple[int, int]:
-    """顶部备选席徽章尺寸：宽度约为席位原版徽章的 3/5。"""
-    width = max(14, round(int(client_width) * 15 / CHAMP_SELECT_BASE_WIDTH))
-    height = max(15, round(int(client_height) * 16 / CHAMP_SELECT_BASE_HEIGHT))
+    """顶部备选席徽章尺寸，与当前英雄徽章保持一致。"""
+    width = max(28, round(int(client_width) * 30 / CHAMP_SELECT_BASE_WIDTH))
+    height = max(18, round(int(client_height) * 19 / CHAMP_SELECT_BASE_HEIGHT))
     return width, height
 
 

@@ -93,9 +93,9 @@ if PYSIDE6_AVAILABLE:  # pragma: no cover - 需要安装 PySide6
             self.setToolTip(tooltip)
             self.setStyleSheet(
                 "QLabel {"
-                "background-color:%s;color:%s;font-size:8px;"
+                "background-color:%s;color:%s;font-size:12px;"
                 "font-weight:800;border:1px solid rgba(255,255,255,55);"
-                "border-radius:3px;padding:0;"
+                "border-radius:5px;padding:0;"
                 "}" % (background, foreground))
 
     class AugmentCard(QtWidgets.QFrame):

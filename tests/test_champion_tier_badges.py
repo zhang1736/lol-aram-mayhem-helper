@@ -37,7 +37,7 @@ def test_bench_badge_positions_keep_lcu_order() -> None:
     positions = bench_tier_badge_positions(1280, 720, width, height)
     assert len(positions) == BENCH_SLOT_COUNT
     assert [left for left, _top in positions] == [
-        371, 438, 505, 572, 639, 706, 773, 840, 907, 974,
+        363, 430, 497, 564, 631, 698, 765, 832, 899, 966,
     ]
     assert all(current[0] < following[0]
                for current, following in zip(positions, positions[1:]))
@@ -55,8 +55,8 @@ def test_bench_badge_positions_scale_without_accumulating_drift() -> None:
 def test_tier_badges_are_compact_and_scale_with_client_window() -> None:
     assert current_tier_badge_size(1280, 720) == (30, 19)
     assert current_tier_badge_size(2560, 1440) == (60, 38)
-    assert bench_tier_badge_size(1280, 720) == (15, 16)
-    assert bench_tier_badge_size(2560, 1440) == (30, 32)
+    assert bench_tier_badge_size(1280, 720) == (30, 19)
+    assert bench_tier_badge_size(2560, 1440) == (60, 38)
 
 
 def test_champion_tier_widgets_are_positioned_per_bench_slot(qapp) -> None:
