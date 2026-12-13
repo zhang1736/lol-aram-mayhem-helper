@@ -21,10 +21,11 @@ TIER_BADGE_COLORS = {
 CHAMP_SELECT_BASE_WIDTH = 1280
 CHAMP_SELECT_BASE_HEIGHT = 720
 
-#: 顶部备选席：第一格中心 x=378，间距约 67.5px；徽章紧贴在格子下沿。
+#: 顶部备选席：第一格中心 x=378，槽位中心间距精确按 67px；徽章紧贴格子下沿。
+#: 不能用 67.5px，否则第 6~10 个徽章会累计右偏 3~5px。
 BENCH_SLOT_COUNT = 10
 BENCH_FIRST_CENTER_X = 378
-BENCH_SLOT_STEP_X = 67.5
+BENCH_SLOT_STEP_X = 67
 BENCH_BADGE_TOP_Y = 66
 
 #: 当前已选英雄：挂在英雄中文名下方。

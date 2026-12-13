@@ -35,9 +35,20 @@ def test_bench_badge_positions_keep_lcu_order() -> None:
     width, height = champion_tier_badge_size(1280, 720)
     positions = bench_tier_badge_positions(1280, 720, width, height)
     assert len(positions) == BENCH_SLOT_COUNT
+    assert [left for left, _top in positions] == [
+        363, 430, 497, 564, 631, 698, 765, 832, 899, 966,
+    ]
     assert all(current[0] < following[0]
                for current, following in zip(positions, positions[1:]))
     assert len({top for _left, top in positions}) == 1
+
+
+def test_bench_badge_positions_scale_without_accumulating_drift() -> None:
+    width, height = champion_tier_badge_size(2560, 1440)
+    positions = bench_tier_badge_positions(2560, 1440, width, height)
+    centers = [left + width // 2 for left, _top in positions]
+    assert centers == [756, 890, 1024, 1158, 1292,
+                       1426, 1560, 1694, 1828, 1962]
 
 
 def test_tier_badges_are_compact_and_scale_with_client_window() -> None:
