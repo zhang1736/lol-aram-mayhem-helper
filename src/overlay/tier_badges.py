@@ -52,9 +52,9 @@ def current_tier_badge_size(client_width: int,
 
 def bench_tier_badge_size(client_width: int,
                           client_height: int) -> tuple[int, int]:
-    """顶部备选席徽章尺寸：仅占席位宽度的约 35%，避免显得过宽。"""
-    width = max(22, round(int(client_width) * 24 / CHAMP_SELECT_BASE_WIDTH))
-    height = max(16, round(int(client_height) * 17 / CHAMP_SELECT_BASE_HEIGHT))
+    """顶部备选席徽章尺寸：宽度约为席位原版徽章的 3/5。"""
+    width = max(14, round(int(client_width) * 15 / CHAMP_SELECT_BASE_WIDTH))
+    height = max(15, round(int(client_height) * 16 / CHAMP_SELECT_BASE_HEIGHT))
     return width, height
 
 
@@ -83,7 +83,8 @@ def bench_tier_badge_positions(client_width: int, client_height: int,
     positions: list[tuple[int, int]] = []
     for index in range(BENCH_SLOT_COUNT):
         center_x = (BENCH_FIRST_CENTER_X + BENCH_SLOT_STEP_X * index) * scale_x
-        positions.append((round(center_x - badge_width / 2), top))
+        # 宽度为奇数时不能再用 round(center - width/2)，否则银行家舍入会左偏。
+        positions.append((round(center_x) - badge_width // 2, top))
     return positions
 
 
