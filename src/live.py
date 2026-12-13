@@ -138,7 +138,7 @@ def print_offers(payload: list[dict], update) -> None:
 
 def build_offer_payload(slot_offers, pending_slots=(),
                         stats_state=None) -> tuple[list[dict], list[int]]:
-    """把三槽数据组装成 Overlay payload。
+    """把当前 3/4 槽数据组装成 Overlay payload。
 
     正式 UI 只显示"已确认快照"：
         * pending 槽**沿用上一份快照的内容**（名称/强度/欢迎度/推荐都保持旧值），
@@ -146,7 +146,7 @@ def build_offer_payload(slot_offers, pending_slots=(),
         * pending 只是内部标记（Debug 用），不改变任何 UI 文案；
         * popular/performance 为 None → 强度/欢迎度显示 "—"（OP.GG 正在请求/失败）。
 
-    推荐始终基于**三张卡的完整数值**计算（= 上一份已确认快照），
+    推荐始终基于**当前全部卡牌的完整数值**计算（= 上一份已确认快照），
     等新卡确认后由调用方整体替换，再重新计算（原子更新）。
 
     data_state（只用于 Debug/日志，UI 缺数据统一显示 "—"）：
@@ -333,6 +333,7 @@ class ChampionTracker:
         self.session_id = session_id if session_id is not None else provider.session_id
         self.candidate_id: Optional[int] = None
         self.final_id: Optional[int] = None
+        self.last_champ_select_info = None
 
     @property
     def hub(self):
@@ -407,6 +408,7 @@ class ChampionTracker:
             return None
         if info is None:
             return None
+        self.last_champ_select_info = info
         champion_id = info.resolved_champion_id
         if not champion_id:
             champion_log.debug("championId 仍为 0（cellId=%s, timer=%s），继续等待",
@@ -491,6 +493,55 @@ class ChampionTracker:
         return None
 
 
+def _champ_tier_row(champion_id, name_by_id, tier_stats):
+    info = name_by_id.get(champion_id)
+    tier = tier_stats.get(champion_id) if tier_stats else None
+    return {
+        "champion_id": int(champion_id),
+        "name_cn": ((info.name_cn or info.name or info.alias)
+                    if info is not None else str(champion_id)),
+        "alias": info.alias if info is not None else None,
+        "tier": tier.tier if tier is not None else None,
+        "tier_label": tier.label if tier is not None else "—",
+        "rank": tier.rank if tier is not None else None,
+        "win_rate": tier.win_rate if tier is not None else None,
+        "pick_rate": tier.pick_rate if tier is not None else None,
+    }
+
+
+async def publish_champ_select_tiers(tracker, detector, provider) -> None:
+    """把当前选择和备选席映射到 OP.GG 的真实英雄 T 级。"""
+    info = tracker.last_champ_select_info
+    if info is None:
+        return
+    tier_index = await provider.ensure_champion_tier_index()
+    summary = await detector.get_champion_summary()
+    name_by_id = {item.champion_id: item for item in summary}
+    current_id = info.resolved_champion_id
+    current = (_champ_tier_row(current_id, name_by_id, tier_index)
+               if current_id else None)
+    bench = []
+    for index, champion_id in enumerate(info.bench_champion_ids):
+        if champion_id == current_id:
+            continue
+        row = _champ_tier_row(champion_id, name_by_id, tier_index)
+        row["slot"] = index + 1
+        bench.append(row)
+    champion_log.info(
+        "选人 T 级: current=%s tier=%s bench=%s scope=%s",
+        (current or {}).get("name_cn") or "-",
+        (current or {}).get("tier_label") or "—",
+        ["%s:%s" % (row.get("name_cn"), row.get("tier_label")) for row in bench],
+        provider.hero_scope_label,
+    )
+    HUB.update(
+        champ_select_current_tier=current,
+        champ_select_bench_tiers=bench,
+        champ_select_tier_scope=provider.hero_scope_label,
+        data_patch=provider.data_patch,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Session 清理
 # ---------------------------------------------------------------------------
@@ -511,10 +562,12 @@ def reset_hub_session_state(hub=None):
     target = hub if hub is not None else HUB
     return target.update(
         champion_id=None, champion_alias=None, champion_name=None,
+        champ_select_current_tier=None, champ_select_bench_tiers=[],
+        champ_select_tier_scope="",
         candidate_champion_id=None, candidate_champion_alias=None,
         candidate_champion_name=None,
         final_champion_id=None, final_champion_alias=None, final_champion_name=None,
-        level=None, stage=None, augment_round=0,
+        level=None, stage=None, augment_round=0, slot_count=3,
         offers=[], overlay_visible=False, offer_version=0,
         changed_slots=[], rerolled_slots=[], recommended=[],
         ocr_texts=[], cache_status=CacheStatus.MISSING.value, data_patch=None,
@@ -569,6 +622,7 @@ async def play_one_game(settings: Settings, args, client: LcuClient,
     from src.ocr.capture import ScreenCapture
     from src.ocr.card_reader import CardReader
     from src.ocr.engine import shared_ocr_engine
+    from src.ocr.foreground import league_game_is_foreground
 
     session_id = next(_SESSION_SEQ)
     # 新一局：Session 作用域清零（SQLite / 用户设置 / 字典一律保留）
@@ -616,7 +670,7 @@ async def play_one_game(settings: Settings, args, client: LcuClient,
         gate.reset()
         last_signature = None
         miss_count = 0
-        slot_offers: list = [None, None, None]
+        slot_offers: list = [None] * max(3, getattr(reader, "layout_count", 3))
         active_at_scan = session.active_champion_id
         #: Live Client 只在需要时轮询（§15：等级 1 秒一次足够）
         level_poll_interval = float(getattr(args, "level_poll_interval",
@@ -637,6 +691,7 @@ async def play_one_game(settings: Settings, args, client: LcuClient,
         round_boundary_pending = False
         round_boundary_since = None
         last_pending_notice = 0.0
+        foreground_paused = False
 
         while True:
             if _stopping():
@@ -657,6 +712,7 @@ async def play_one_game(settings: Settings, args, client: LcuClient,
                 if tracker.final_id is None:
                     # 本局还没开始：候选英雄允许变化
                     await tracker.poll_candidate()
+                    await publish_champ_select_tiers(tracker, detector, provider)
                     HUB.update(gameflow=phase.value)
                     await pump_qt()
                     await _sleep(float(getattr(args, "champ_poll_interval",
@@ -693,7 +749,7 @@ async def play_one_game(settings: Settings, args, client: LcuClient,
             # 英雄在本次识别前发生变化 -> 上一套牌面与统计全部作废
             if session.active_champion_id != active_at_scan:
                 active_at_scan = session.active_champion_id
-                slot_offers = [None, None, None]
+                slot_offers = [None] * max(3, getattr(reader, "layout_count", 3))
                 last_signature = None
                 miss_count = 0
                 miss_since = None
@@ -707,7 +763,7 @@ async def play_one_game(settings: Settings, args, client: LcuClient,
             if session.stage != last_stage:
                 last_stage = session.stage
                 reader.reset_slots("stage 变为 %s" % session.stage)
-                slot_offers = [None, None, None]
+                slot_offers = [None] * max(3, getattr(reader, "layout_count", 3))
                 last_signature = None
                 miss_count = 0
                 miss_since = None
@@ -754,6 +810,18 @@ async def play_one_game(settings: Settings, args, client: LcuClient,
                 gameflow_log.info("扫描已停止（对局结束）")
                 break
 
+            if not league_game_is_foreground():
+                if not foreground_paused:
+                    foreground_paused = True
+                    augment_log.info("游戏窗口不在前台，暂停 OCR 扫描")
+                HUB.update(scan_mode="PAUSED_FOREGROUND")
+                await pump_qt()
+                await _sleep(gate.interval(ScanMode.WATCHDOG))
+                continue
+            if foreground_paused:
+                foreground_paused = False
+                augment_log.info("游戏窗口回到前台，恢复 OCR 扫描")
+
             HUB.update(scan_mode=mode.value)
             scan_started = time.perf_counter()
             try:
@@ -775,7 +843,7 @@ async def play_one_game(settings: Settings, args, client: LcuClient,
                     slot_ocr_calls=[
                         1 if reading.matched else 0
                         for reading in offer.readings
-                    ][:3],
+                    ],
                 )
             HUB.perf.record("ocr", metrics.ocr_ms / 1000.0)
             if metrics.ocr_calls:
@@ -784,8 +852,6 @@ async def play_one_game(settings: Settings, args, client: LcuClient,
             pending_slots = set(offer.pending_slots)
             # 已经显示过浮层时，三槽都无法匹配到牌面应进入消失判定；
             # 只有首次识别（last_signature 为空）的失败才无条件重试。
-            if pending_slots and last_signature is None:
-                gate.note_offers(True, now)
             stuck = [slot for slot in pending_slots
                      if reader.pending_age(slot) >= SNAPSHOT_GIVEUP_SECONDS]
             if stuck:
@@ -879,7 +945,7 @@ async def play_one_game(settings: Settings, args, client: LcuClient,
             HUB.update(ocr_texts=[r.raw_text for r in offer.readings],
                        ocr_latency_ms=HUB.perf.stats.ocr_ms)
 
-            if update.is_new_stage:
+            if update.is_new_round:
                 slot_offers = [None] * len(offer.readings)
                 slots = range(len(offer.readings))
             else:
@@ -947,6 +1013,7 @@ async def play_one_game(settings: Settings, args, client: LcuClient,
                     rerolled_slots=sorted(flow.rerolled_slots),
                     level=session.level, stage=session.stage,
                     augment_round=augment_round,
+                    slot_count=len(payload),
                     ocr_calls=reader.ocr_calls,
                     cache_status=provider.cache_status(
                         session.active_champion_id).value,

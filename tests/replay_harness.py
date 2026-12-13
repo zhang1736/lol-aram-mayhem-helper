@@ -78,8 +78,10 @@ class ReplayScreen:
             box = self.roi.title_box(index)
             self.frame[box.top + 1, box.left + 1] = (10 * (index + 1), 0, 0)
 
-    def build_roi_set(self):
-        return self.roi
+    def build_roi_set(self, count: int = 3):
+        from src.ocr.roi import build_roi_set
+
+        return build_roi_set(*self.size, count=count)
 
     def grab_region(self, box):
         return self.frame[box.top:box.bottom, box.left:box.right].copy()

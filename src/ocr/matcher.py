@@ -179,6 +179,20 @@ class AugmentMatcher:
             if item is not None:
                 return AugmentMatch(item.augment_id, item.name_cn, 0.95, "alias", raw)
 
+        # 单行小 ROI 偶尔会漏掉一个汉字（例如「侵蚀」识别成「蚀」）。
+        # 仅当一个汉字只出现在唯一候选名称中时才接受，避免把普通噪声
+        # 或短英文误匹配成海克斯。
+        if len(normalized) == 1 and "\u4e00" <= normalized <= "\u9fff":
+            fragment_matches = [
+                item for candidate, item in self._candidates()
+                if len(candidate) <= 4 and normalized in candidate
+            ]
+            unique = {item.augment_id: item for item in fragment_matches}
+            if len(unique) == 1:
+                item = next(iter(unique.values()))
+                return AugmentMatch(item.augment_id, item.name_cn, 0.75,
+                                    "fragment", raw)
+
         # 4) fuzzy
         best_ratio = 0.0
         best_item: AugmentInfo | None = None

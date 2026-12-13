@@ -55,6 +55,14 @@ def test_per_slot_reroll_keeps_stage_and_bumps_offer_version() -> None:
     assert session.all_slots_rerolled() is True
 
 
+def test_four_slot_round_tracks_four_rerolls() -> None:
+    session = GameSession()
+    session.begin_round(stage=2, offers=[1, 2, 3, 4], augment_round=2)
+    assert session.slot_count == 4
+    session.apply_slot_update(2, [0, 1, 2, 3], [5, 6, 7, 8])
+    assert session.all_slots_rerolled() is True
+
+
 def test_second_stage_resets_offer_version_and_slots() -> None:
     session = GameSession()
     session.begin_round(stage=1, offers=[1, 2, 3])

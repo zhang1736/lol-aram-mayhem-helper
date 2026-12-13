@@ -13,6 +13,7 @@ from src.opgg.parser import (
     SchemaMismatchError,
     parse_augment_stats,
     parse_augments,
+    parse_champion_tiers,
 )
 from src.opgg.provider import OpggProvider
 
@@ -84,6 +85,44 @@ def test_tier_may_be_null() -> None:
 def test_invalid_json_raises_schema_error() -> None:
     with pytest.raises(SchemaMismatchError):
         parse_augments("{not json")
+
+
+def test_parse_champion_tier_list_uses_real_tier_field() -> None:
+    rows = parse_champion_tiers({
+        "data": [
+            {"id": 157, "average_stats": {
+                "tier": 3, "rank": 80, "win_rate": 0.49,
+                "pick_rate": 0.08, "play": 100}},
+            {"id": 1, "average_stats": {
+                "tier": 1, "rank": 2, "win_rate": 0.55,
+                "pick_rate": 0.12, "play": 300}},
+        ],
+        "meta": {"version": "16.24"},
+    }, region="kr", tier_scope="ibsg", patch="16.24")
+    assert rows[157].tier == 3
+    assert rows[157].label == "T3"
+    assert rows[157].rank == 80
+
+
+def test_provider_loads_all_champion_tiers_once() -> None:
+    class _TierClient:
+        calls = 0
+
+        async def get_champion_tier_list(self, region="kr", tier="ibsg"):
+            type(self).calls += 1
+            return {
+                "data": [{"id": 131, "average_stats": {
+                    "tier": 2, "rank": 25, "win_rate": 0.51,
+                    "pick_rate": 0.07, "play": 200}}],
+                "meta": {"version": "16.24"},
+            }
+
+    provider = OpggProvider(client=_TierClient())
+    first = asyncio.run(provider.ensure_champion_tier_index())
+    second = asyncio.run(provider.ensure_champion_tier_index())
+    assert first[131].tier == 2
+    assert second[131].tier == 2
+    assert _TierClient.calls == 1
 
 
 def test_provider_survives_schema_drift(temp_database) -> None:

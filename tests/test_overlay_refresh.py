@@ -306,7 +306,7 @@ def test_gui_overlay_stays_live_and_never_shows_process_state(qapp,
         HUB.update(offers=_payload(pending={1}), overlay_visible=True)
         controller.sync_overlay()
         assert controller.overlay_mode is OverlayMode.LIVE
-        cards = controller.overlay_window._cards    # noqa: SLF001
+        cards = controller.overlay_window._cards[:3]    # noqa: SLF001
         names = [card.name.text() for card in cards]
         assert names == [NAMES[1325], NAMES[1115], NAMES[1079]], names
         for card in cards:

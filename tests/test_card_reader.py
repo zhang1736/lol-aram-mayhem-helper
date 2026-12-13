@@ -13,6 +13,7 @@ from src.ocr.roi import build_roi_set
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SCREENSHOT = PROJECT_ROOT / "research" / "captures" / "augment_cards_fixture.png"
+FOUR_SCREENSHOT = PROJECT_ROOT / "research" / "captures" / "augment_cards_4_fixture.png"
 
 EXPECTED_IDS = (1325, 1115, 1079)     # 玻璃大炮 / 最万用的瞄准镜 / 战争交响乐
 
@@ -26,8 +27,8 @@ class ReplayCapture:
         self.image = Image.open(image_path).convert("RGB")
         self.size = self.image.size
 
-    def build_roi_set(self):
-        return build_roi_set(*self.size)
+    def build_roi_set(self, count: int = 3):
+        return build_roi_set(*self.size, count=count)
 
     def grab_region(self, box):
         import numpy as np
@@ -232,3 +233,27 @@ def test_changing_reroll_animation_still_ocr_after_settle_timeout() -> None:
     assert engine.calls == [1]
     assert updated.readings[1].augment_id == 1325
     assert updated.readings[1].reused is False
+
+
+def test_four_card_layout_recognizes_all_slots() -> None:
+    """四卡乐队效果：布局检测为 4，四张牌全部映射到 augmentId。"""
+    from src.ocr.engine import OcrEngine
+
+    engine = OcrEngine()
+    if not engine.available:
+        pytest.skip("RapidOCR 不可用")
+    reader = CardReader(
+        ReplayCapture(FOUR_SCREENSHOT), engine,
+        AugmentMatcher(AugmentRepository().load()),
+        interval=0.0, required_stable=2)
+
+    first = reader.read_once()
+    assert reader.layout_count == 4
+    assert first.complete
+    assert first.signature == (1206, 3052, 1028, 1080)
+    assert [r.name_cn for r in first.readings] == [
+        "魔法转物理", "远射天资", "侵蚀", "会心防御"]
+
+    second = reader.read_once()
+    assert second.signature == first.signature
+    assert all(reading.reused for reading in second.readings)

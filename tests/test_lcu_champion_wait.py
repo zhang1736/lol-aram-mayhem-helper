@@ -73,3 +73,16 @@ def test_champ_select_info_falls_back_to_pick_intent() -> None:
         my_team=[],
     )
     assert info.resolved_champion_id == 99
+
+
+def test_champ_select_info_reads_bench_champions() -> None:
+    session = _session(157)
+    session["benchChampions"] = [
+        {"championId": 1, "isPriority": True},
+        157,
+        {"championId": 222},
+    ]
+    detector = ChampionDetector(_FakeClient([session]))
+    info = asyncio.run(detector.get_champ_select_info())
+    assert info is not None
+    assert info.bench_champion_ids == [1, 157, 222]

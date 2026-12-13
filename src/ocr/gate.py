@@ -87,7 +87,7 @@ class AugmentScanGate:
         #: 高频窗口是否开启 / 截止时间
         self.scan_window_active: bool = False
         self.window_deadline: Optional[float] = None
-        #: 该 stage 是否已经确认过稳定三卡
+        #: 该 stage 是否已经确认过完整牌面
         self.stage_completed: bool = False
         #: 牌面是否正显示在屏幕上
         self.offers_visible: bool = False

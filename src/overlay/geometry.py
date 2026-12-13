@@ -32,7 +32,7 @@ def overlay_card_positions(screen_width: int, screen_height: int,
     横向 = 卡片左边缘 + 用户 offset_x（横向位置不因本次修复而改变）
     纵向 = 卡片底部 + CARD_GAP_Y(按 scale_y 缩放) + 用户 offset_y
     """
-    roi = build_roi_set(screen_width, screen_height)
+    roi = build_roi_set(screen_width, screen_height, count=count)
     gap = card_gap(roi.scale_y)
     positions: list[tuple[int, int, int]] = []
     for index in range(count):

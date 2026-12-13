@@ -46,6 +46,12 @@ def test_recommendation_all_missing_returns_empty() -> None:
     assert recommended_augment_ids([]) == []
 
 
+def test_recommendation_supports_four_slots() -> None:
+    offers = [_offer(1, 10.0), _offer(2, 25.0),
+              _offer(3, 18.0), _offer(4, 4.0)]
+    assert recommended_augment_ids(offers) == [2]
+
+
 def test_zero_popular_is_a_real_value_not_missing() -> None:
     """接口返回的 0 是真实数值，必须参与比较。"""
     assert recommended_augment_ids([_offer(1, 0.0), _offer(2, None)]) == [1]
@@ -138,6 +144,18 @@ def test_fifth_kda_round_is_supported() -> None:
     assert update.augment_round == 5
     assert update.stage == 4
     assert update.offer_version == 1
+
+
+def test_four_slot_round_tracks_all_slots() -> None:
+    flow = AugmentFlow()
+    first = flow.register_offers(
+        2, (10, 20, 30, 40), augment_round=2)
+    assert first.offers == [10, 20, 30, 40]
+    assert flow.slot_count == 4
+    assert flow.register_offers(
+        2, (10, 21, 30, 40), augment_round=2).changed_slots == [1]
+    assert flow.rerolled_slots == {1}
+    assert flow.all_slots_rerolled is False
 
 
 def test_slot_reroll_counts_tracked() -> None:

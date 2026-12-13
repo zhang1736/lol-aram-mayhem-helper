@@ -1,4 +1,4 @@
-"""v1.0.3 识别与浮层响应速度回归。"""
+"""v1.0.4 识别与浮层响应速度回归。"""
 
 from __future__ import annotations
 
@@ -323,6 +323,109 @@ def test_two_augment_rounds_at_same_level_get_round_1_and_2(
     assert rounds_with_offers[2] == DIANA_OFFERS
 
 
+def test_four_slot_round_publishes_four_offers(monkeypatch,
+                                               temp_database) -> None:
+    from src import live as live_mod
+    from tests.session_harness import (
+        FakeCardReader,
+        FakeLiveClient,
+        ScriptedLcuClient,
+        install_fakes,
+        make_args,
+        seed_provider,
+    )
+
+    class RecorderHub(StateHub):
+        def __init__(self) -> None:
+            super().__init__()
+            self.events: list[dict] = []
+
+        def update(self, **fields):
+            self.events.append(dict(fields))
+            return super().update(**fields)
+
+    recorder = RecorderHub()
+    monkeypatch.setattr(live_mod, "HUB", recorder)
+    state = {"phase": "ChampSelect"}
+
+    def phase_for(n: int) -> str:
+        if n == 2:
+            state["phase"] = "InProgress"
+        return state["phase"]
+
+    four = (1206, 3052, 1028, 1080)
+    reader = FakeCardReader(
+        script=lambda n: four,
+        on_read=lambda n: state.update(phase="Lobby"))
+    client = ScriptedLcuClient(phase_for=phase_for, champion_id=131)
+    live_client = FakeLiveClient(
+        available=True, champion_alias="Diana", champion_name="皎月女神", level=3)
+    install_fakes(monkeypatch, client=client, live=live_client, reader=reader)
+    provider = seed_provider(temp_database)
+
+    asyncio.run(live_mod.play_one_game(
+        live_mod.Settings(), make_args(), client, provider,
+        live_mod.HubOverlay()))
+
+    offer_event = next(event for event in recorder.events
+                       if len(event.get("offers") or []) == 4)
+    assert tuple(item["augment_id"] for item in offer_event["offers"]) == four
+    assert offer_event["slot_count"] == 4
+
+
+def test_champ_select_publishes_current_and_bench_tiers(
+        monkeypatch, temp_database) -> None:
+    from src import live as live_mod
+    from tests.session_harness import (
+        FakeCardReader,
+        FakeLiveClient,
+        ScriptedLcuClient,
+        install_fakes,
+        make_args,
+        seed_provider,
+    )
+
+    class RecorderHub(StateHub):
+        def __init__(self) -> None:
+            super().__init__()
+            self.events: list[dict] = []
+
+        def update(self, **fields):
+            self.events.append(dict(fields))
+            return super().update(**fields)
+
+    recorder = RecorderHub()
+    monkeypatch.setattr(live_mod, "HUB", recorder)
+    state = {"phase": "ChampSelect"}
+
+    def phase_for(n: int) -> str:
+        if n == 4:
+            state["phase"] = "InProgress"
+        return state["phase"]
+
+    client = ScriptedLcuClient(
+        phase_for=phase_for, champion_id=131,
+        bench_ids=[4, 110, 131, 64, 222])
+    live_client = FakeLiveClient(
+        available=True, champion_alias="Diana", champion_name="皎月女神", level=3)
+    reader = FakeCardReader(
+        on_read=lambda n: state.update(phase="Lobby"))
+    install_fakes(monkeypatch, client=client, live=live_client, reader=reader)
+    provider = seed_provider(temp_database)
+
+    asyncio.run(live_mod.play_one_game(
+        live_mod.Settings(), make_args(), client, provider,
+        live_mod.HubOverlay()))
+
+    event = next(event for event in recorder.events
+                 if event.get("champ_select_current_tier"))
+    current = event["champ_select_current_tier"]
+    assert current["champion_id"] == 131
+    assert current["tier"] is not None
+    assert {row["champion_id"] for row in event["champ_select_bench_tiers"]} == {
+        4, 110, 64, 222}
+
+
 @pytest.fixture(scope="module")
 def qapp():
     qt = pytest.importorskip("PySide6.QtWidgets")
@@ -348,10 +451,57 @@ def test_hub_change_updates_overlay_without_waiting_for_legacy_200ms_poll(
         HUB.update(offers=_payload(), overlay_visible=True)
         QTest.qWait(30)
         assert controller._last_overlay_payload, "HUB 更新后应通过 Qt 信号即时同步"
-        assert [card.name.text() for card in controller.overlay_window._cards] == \
+        assert [card.name.text() for card in controller.overlay_window._cards[:3]] == \
             ["玻璃大炮", "最万用的瞄准镜", "战争交响乐"]
     finally:
         HUB.update(offers=[], overlay_visible=False)
+        controller.shutdown()
+
+
+def test_champ_select_overlay_shows_current_and_bench_tiers(
+        qapp, isolated_home) -> None:
+    from src.core.state_hub import HUB
+
+    from tests.test_overlay_refresh import _controller
+
+    controller = _controller(qapp, isolated_home)
+    current = {
+        "champion_id": 131, "name_cn": "皎月女神",
+        "tier": 2, "tier_label": "T2",
+    }
+    bench = [
+        {"slot": 1, "champion_id": 4, "name_cn": "卡牌大师",
+         "tier": 1, "tier_label": "T1"},
+        {"slot": 2, "champion_id": 110, "name_cn": "惩戒之箭",
+         "tier": 3, "tier_label": "T3"},
+    ]
+    try:
+        HUB.update(gameflow="ChampSelect",
+                   champ_select_current_tier=current,
+                   champ_select_bench_tiers=bench,
+                   champ_select_tier_scope="韩国 / 黄金及以下")
+        controller.sync_overlay()
+        assert controller.overlay_window._tier_current_badge.isVisible()
+        assert controller.overlay_window._tier_current_badge.text() == "T2"
+        assert "皎月女神" in controller.overlay_window._tier_current_badge.toolTip()
+        assert controller.overlay_window._tier_bench_badges[0].isVisible()
+        assert controller.overlay_window._tier_bench_badges[0].text() == "T1"
+        assert "卡牌大师" in controller.overlay_window._tier_bench_badges[0].toolTip()
+        assert controller.overlay_window._tier_bench_badges[1].isVisible()
+        assert controller.overlay_window._tier_bench_badges[1].text() == "T3"
+        assert "惩戒之箭" in controller.overlay_window._tier_bench_badges[1].toolTip()
+        assert all(badge.isHidden()
+                   for badge in controller.overlay_window._tier_bench_badges[2:])
+
+        HUB.update(gameflow="InProgress")
+        controller.sync_overlay()
+        assert controller.overlay_window._tier_current_badge.isHidden()
+        assert all(badge.isHidden()
+                   for badge in controller.overlay_window._tier_bench_badges)
+    finally:
+        HUB.update(offers=[], overlay_visible=False, gameflow="None",
+                   champ_select_current_tier=None,
+                   champ_select_bench_tiers=[])
         controller.shutdown()
 
 

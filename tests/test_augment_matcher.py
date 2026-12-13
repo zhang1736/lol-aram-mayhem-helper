@@ -125,6 +125,14 @@ def test_new_tencent_augment_names_match(matcher: AugmentMatcher) -> None:
     assert matcher.match("小蜜蜂！！！").augment_id == 3086
 
 
+def test_unique_single_character_fragment_recovers_missing_cjk(matcher: AugmentMatcher) -> None:
+    """短 ROI 偶尔只识别出「蚀」，唯一候选为「侵蚀」。"""
+    result = matcher.match("蚀")
+    assert result.augment_id == 1028
+    assert result.name_cn == "侵蚀"
+    assert result.method == "fragment"
+
+
 def test_module_level_helper_never_raises() -> None:
     result = match_augment("随便什么文本")
     assert isinstance(result, AugmentMatch)

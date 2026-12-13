@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable, Optional
 
 from src.core.models import ChampionInfo
@@ -36,12 +36,30 @@ class ChampSelectInfo:
     champion_id: int | None
     champion_pick_intent: int | None
     my_team: list[ChampSelectMember]
+    bench_champion_ids: list[int] = field(default_factory=list)
     timer_phase: str | None = None
 
     @property
     def resolved_champion_id(self) -> int | None:
         """已锁定则用 championId，否则退回预选 pickIntent。"""
         return self.champion_id or self.champion_pick_intent
+
+
+def _bench_champion_ids(session: dict) -> list[int]:
+    """兼容 Riot 常见的 benchChampions 对象/整数两种返回形式。"""
+    result: list[int] = []
+    seen: set[int] = set()
+    for row in session.get("benchChampions") or []:
+        raw = row.get("championId") if isinstance(row, dict) else row
+        try:
+            champion_id = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if champion_id <= 0 or champion_id in seen:
+            continue
+        seen.add(champion_id)
+        result.append(champion_id)
+    return result
 
 
 class ChampionDetector:
@@ -98,6 +116,7 @@ class ChampionDetector:
             champion_id=local_champion,
             champion_pick_intent=local_intent,
             my_team=members,
+            bench_champion_ids=_bench_champion_ids(session),
             timer_phase=(session.get("timer") or {}).get("phase"),
         )
         logger.info("[CHAMPION] championId = %s (pickIntent=%s)",

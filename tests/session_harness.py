@@ -66,10 +66,12 @@ class ScriptedLcuClient:
 
     def __init__(self, phase_for: Optional[Callable[[int], str]] = None,
                  champion_id: int = 0,
-                 summary: Sequence[dict] | None = None) -> None:
+                 summary: Sequence[dict] | None = None,
+                 bench_ids: Sequence[int] | None = None) -> None:
         self._phase_for = phase_for or (lambda n: "None")
         self.champion_id = champion_id
         self.summary = list(summary or CHAMPION_SUMMARY_PAYLOAD)
+        self.bench_ids = list(bench_ids or [4, 110, 157, 64, 222])
         self.phase_reads = 0
         self.champ_select_reads = 0
 
@@ -92,6 +94,10 @@ class ScriptedLcuClient:
                     "assignedPosition": "",
                     "summonerId": 1,
                 }],
+                "benchChampions": [
+                    {"championId": champion_id, "isPriority": index == 0}
+                    for index, champion_id in enumerate(self.bench_ids)
+                ],
             }
         if path == CHAMPION_SUMMARY:
             return 200, list(self.summary)
@@ -176,7 +182,8 @@ class FakeCardReader:
         self.ocr_calls += len(readings)
         #: 与真实 CardReader 一致：全部匹配 = 全部已确认；没有 pending
         return OfferSet(readings=readings, pending_slots=[],
-                        confirmed_slots=[i for i, r in enumerate(readings) if r.matched])
+                        confirmed_slots=[i for i, r in enumerate(readings) if r.matched],
+                        slot_count=len(readings))
 
     def probe_feature(self) -> BandFeature:
         self.probe_calls += 1
@@ -200,6 +207,24 @@ class OfflineOpggClient:
 
     async def get_champion_stats(self, champion_id, region="kr", tier="ibsg"):  # noqa: ARG002
         raise OpggError("offline test")
+
+    async def get_champion_tier_list(self, region="kr", tier="ibsg"):  # noqa: ARG002
+        return {
+            "data": [
+                {
+                    "id": row["id"],
+                    "average_stats": {
+                        "tier": (index % 4) + 1,
+                        "rank": index + 1,
+                        "win_rate": 0.5,
+                        "pick_rate": 0.05,
+                        "play": 100,
+                    },
+                }
+                for index, row in enumerate(CHAMPION_SUMMARY_PAYLOAD)
+            ],
+            "meta": {"version": "16.18"},
+        }
 
     async def aclose(self) -> None:
         pass

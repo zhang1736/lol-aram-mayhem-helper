@@ -8,10 +8,15 @@ from src.ocr.roi import (
     BASE_HEIGHT,
     BASE_WIDTH,
     CARD_CENTERS_X,
+    CARD_CENTERS_BY_COUNT,
     SUPPORTED_RESOLUTIONS,
+    build_layout_probe_bounds,
     build_roi_set,
     compute_scale,
+    detect_layout_count,
 )
+
+from pathlib import Path
 
 
 def test_base_resolution_roi_matches_measured_values() -> None:
@@ -68,3 +73,35 @@ def test_capture_bounds_cover_all_title_rois() -> None:
         box = roi.title_box(index)
         assert bounds.left <= box.left and bounds.right >= box.right
         assert bounds.top <= box.top and bounds.bottom >= box.bottom
+
+
+def test_four_card_rois_follow_measured_layout() -> None:
+    roi = build_roi_set(BASE_WIDTH, BASE_HEIGHT, count=4)
+    assert roi.slot_count == 4
+    for index, center in enumerate(CARD_CENTERS_BY_COUNT[4]):
+        box = roi.title_box(index)
+        assert abs((box.left + box.right) / 2 - center) <= 1
+    boxes = roi.title_boxes
+    assert all(boxes[i].right < boxes[i + 1].left for i in range(3))
+
+
+@pytest.mark.parametrize(
+    ("relative", "expected"),
+    [
+        ("research/captures/augment_cards_fixture.png", 3),
+        ("research/captures/augment_cards_4_fixture.png", 4),
+    ],
+)
+def test_layout_detection_from_real_fixtures(relative: str,
+                                             expected: int) -> None:
+    PIL = pytest.importorskip("PIL.Image")
+    pytest.importorskip("cv2")
+    import numpy as np
+
+    root = Path(__file__).resolve().parents[1]
+    image = np.array(PIL.open(root / relative).convert("RGB"))
+    height, width = image.shape[:2]
+    bounds = build_layout_probe_bounds(width, height)
+    frame = image[bounds.top:bounds.bottom,
+                  bounds.left:bounds.right]
+    assert detect_layout_count(frame, width, height) == expected

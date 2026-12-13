@@ -75,11 +75,11 @@ class OverlayManager:
         self.window.set_status(lcu_connected, phase)
 
     def set_offers(self, offers) -> None:
-        """更新三张海克斯卡片。"""
+        """更新 3/4 张海克斯卡片。"""
         self.update_offers(offers)
 
     def update_offers(self, offers, pending_slots=()) -> None:
-        """更新三张卡片（只接受"已确认快照"）。
+        """更新 3/4 张卡片（只接受"已确认快照"）。
 
         `pending_slots` 只是内部调试标记，**不改变任何 UI 文案**，
         也**不会**隐藏整块 Overlay。

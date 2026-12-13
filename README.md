@@ -1,7 +1,7 @@
 # LOL 海克斯助手
 
 英雄联盟 **海克斯大乱斗** 的 OP.GG 数据助手。
-游戏内透明浮层显示当前三个海克斯的**强度**与**欢迎度**，并标记欢迎度最高的那个。
+游戏内透明浮层显示当前 3/4 个海克斯的**强度**与**欢迎度**，并标记欢迎度最高的那个。
 
 程序只做四件事：
 
@@ -12,7 +12,7 @@
 ## 安装
 
 1. 从 [GitHub Releases](https://github.com/zhang1736/lol-aram-mayhem-helper/releases/latest)
-   下载 `LOLHexHelper-v1.0.3.zip`
+   下载 `LOLHexHelper-v1.0.4.zip`
 2. 解压到任意目录（例如 `D:\LOL海克斯助手`）
 3. 完成
 
@@ -55,7 +55,7 @@ OP.GG Aggregate
 ## 推荐
 
 ```
-当前三个海克斯中，欢迎度（popular）最高的那个
+当前 3/4 个海克斯中，欢迎度（popular）最高的那个
 ```
 
 浮层上标记为 `★ 推荐`，并注明「按当前英雄 OP.GG Aggregate 欢迎度最高」。
@@ -170,9 +170,9 @@ Copy-Item README.md dist\LOL海克斯助手\README.md
 
 # 生成更新包（完整 + 增量）与 manifest 模板
 & ".venv\Scripts\python.exe" tools\make_release.py `
-    --app-dir "dist\LOL海克斯助手" --version 1.0.3 `
-    --notes "release\notes-v1.0.3.md" --out "release\1.0.3" `
-    --previous "build\old-v1.0.2\LOL海克斯助手" --from-version 1.0.2 `
+    --app-dir "dist\LOL海克斯助手" --version 1.0.4 `
+    --notes "release\notes-v1.0.4.md" --out "release\1.0.4" `
+    --previous "build\old-v1.0.3\LOL海克斯助手" --from-version 1.0.3 `
     --exclude-from-incremental "Updater.exe"
 ```
 

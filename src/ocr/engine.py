@@ -1,7 +1,7 @@
 """RapidOCR 引擎封装。
 
 Day 3 范围：输入一张截图（路径 / ndarray / PIL）-> 输出文字。
-不做全屏 OCR，也不做三卡定位。
+不做全屏 OCR，也不负责 3/4 卡定位。
 
 依赖：rapidocr_onnxruntime（Python 3.9~3.12）。
 若该包在当前 Python 3.12 上不可用，会抛出 OcrUnavailableError 并保留原因，

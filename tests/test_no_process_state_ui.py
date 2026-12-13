@@ -114,6 +114,41 @@ def test_payload_pending_flag_does_not_change_ui_text() -> None:
         _ = app
 
 
+def test_overlay_displays_four_cards_and_four_card_geometry() -> None:
+    pytest.importorskip("PySide6.QtWidgets")
+    from PySide6 import QtWidgets
+
+    from src.overlay.geometry import overlay_card_positions
+    from src.overlay.window import OverlayWindow
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    rows = [
+        {"slot": i, "augment_id": aid, "name_cn": name,
+         "performance": 70.0 + i, "popular": 1.0 + i,
+         "recommended": i == 2, "tie": False,
+         "pending": False, "data_state": "READY"}
+        for i, (aid, name) in enumerate([
+            (1206, "魔法转物理"), (3052, "远射天资"),
+            (1028, "侵蚀"), (1080, "会心防御"),
+        ])
+    ]
+    window = OverlayWindow()
+    try:
+        window.update_offers(rows)
+        assert sum(not card.isHidden() for card in window._cards) >= 4
+        assert [card.name.text() for card in window._cards[:4]] == [
+            "魔法转物理", "远射天资", "侵蚀", "会心防御"]
+        positions = overlay_card_positions(*window.screen_size(), count=4)
+        assert len(positions) == 4
+        starts = [position[0] for position in positions]
+        assert starts == sorted(starts)
+        assert len(set(starts)) == 4
+    finally:
+        window.hide()
+        window.close()
+        _ = app
+
+
 def test_main_window_texts_never_show_process_state() -> None:
     """主窗口用到的全部文案函数都不允许产出过程状态。"""
     from src.ui import texts

@@ -53,15 +53,30 @@ class ScreenCapture:
     # -- 分辨率 -------------------------------------------------------------
     @property
     def size(self) -> tuple[int, int]:
-        if self._size is None:
-            sct = self._ensure()
-            monitor = sct.monitors[self.monitor_index]
-            self._size = (int(monitor["width"]), int(monitor["height"]))
-        return self._size
+        # 分辨率不能在常驻进程生命周期内永久缓存。玩家切换全屏 / 无边框
+        # 分辨率或显示器布局后，下一次截图必须立刻使用新的 ROI。
+        sct = self._ensure()
+        monitor = sct.monitors[self.monitor_index]
+        current = (int(monitor["width"]), int(monitor["height"]))
+        if self._size is not None and current != self._size:
+            logger.info("屏幕采集分辨率更新: %sx%s -> %sx%s",
+                        self._size[0], self._size[1],
+                        current[0], current[1])
+        self._size = current
+        return current
 
-    def build_roi_set(self) -> RoiSet:
+    def recover_capture_session(self) -> None:
+        """丢弃失步的截图会话，下一次读取时重新建立。
+
+        实机出现过常驻多局后持续截到错误画面；重建采集会话后同一帧 OCR
+        立即恢复。调用方只应在连续全槽失败且经过冷却后使用。
+        """
+        self.close()
+        self._size = None
+
+    def build_roi_set(self, count: int = 3) -> RoiSet:
         width, height = self.size
-        return build_roi_set(width, height)
+        return build_roi_set(width, height, count=count)
 
     # -- 截图 ---------------------------------------------------------------
     def grab(self, box: Box | None = None) -> Any:

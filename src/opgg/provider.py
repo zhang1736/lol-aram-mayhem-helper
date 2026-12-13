@@ -22,10 +22,15 @@ from enum import Enum
 from typing import Optional
 
 from src.config.settings import Settings
-from src.core.models import DataScope, OPGGAugmentStats
+from src.core.models import ChampionTierStats, DataScope, OPGGAugmentStats
 from src.data.cache import CacheStatus, evaluate
 from src.opgg.client import OpggClient, OpggError
-from src.opgg.parser import SchemaMismatchError, parse_augment_stats, parse_meta_patch
+from src.opgg.parser import (
+    SchemaMismatchError,
+    parse_augment_stats,
+    parse_champion_tiers,
+    parse_meta_patch,
+)
 from src.utils.logger import get_tagged
 
 logger = get_tagged("opgg", __name__)
@@ -92,6 +97,11 @@ class OpggProvider:
         self._memory: dict[int, dict[int, OPGGAugmentStats]] = {}
         self._memory_fetched_at: dict[int, datetime] = {}
         self._hero_stats: dict[int, dict] = {}
+        self._champion_tiers: dict[int, ChampionTierStats] = {}
+        self._champion_tier_scope: Optional[tuple[str, str]] = None
+        self._champion_tier_loaded_at: float = 0.0
+        self._champion_tier_task: Optional[asyncio.Task] = None
+        self._champion_tier_retry_at: float = 0.0
         self.data_patch: Optional[str] = None
         self.last_error: Optional[str] = None
         self._refresh_tasks: dict[int, asyncio.Task] = {}
@@ -146,6 +156,52 @@ class OpggProvider:
 
     def hero_stats(self, champion_id: int) -> dict:
         return self._hero_stats.get(champion_id, {})
+
+    def champion_tier(self, champion_id: int | None) -> Optional[ChampionTierStats]:
+        if champion_id is None:
+            return None
+        return self._champion_tiers.get(int(champion_id))
+
+    async def ensure_champion_tier_index(self, *, force: bool = False) -> dict:
+        """获取一次当前地区/段位全部英雄 T 级，供选人备选席使用。"""
+        region = self.settings.data.region if self.settings else "kr"
+        tier_scope = self.settings.data.tier if self.settings else "ibsg"
+        key = (region, tier_scope)
+        fresh = self._champion_tier_loaded_at + self.ttl_seconds
+        if (not force and time.monotonic() < self._champion_tier_retry_at):
+            return dict(self._champion_tiers)
+        if (not force and self._champion_tier_scope == key
+                and self._champion_tiers and time.monotonic() < fresh):
+            return dict(self._champion_tiers)
+        if self._champion_tier_task is not None and not self._champion_tier_task.done():
+            try:
+                return await self._champion_tier_task
+            except Exception:  # noqa: BLE001
+                return dict(self._champion_tiers)
+
+        async def load() -> dict[int, ChampionTierStats]:
+            payload = await self.client.get_champion_tier_list(
+                region=region, tier=tier_scope)
+            payload_patch = parse_meta_patch(payload)
+            rows = parse_champion_tiers(
+                payload, region=region, tier_scope=tier_scope,
+                patch=payload_patch)
+            self._champion_tiers = rows
+            self._champion_tier_scope = (region, tier_scope)
+            self._champion_tier_loaded_at = time.monotonic()
+            logger.info("英雄 T 级列表载入: %d 个（region=%s tier=%s patch=%s）",
+                        len(rows), region, tier_scope, payload_patch)
+            return dict(rows)
+
+        self._champion_tier_task = asyncio.create_task(load())
+        try:
+            return await self._champion_tier_task
+        except Exception as exc:  # noqa: BLE001 - 选人 T 级失败不能影响主流程
+            logger.warning("英雄 T 级列表获取失败: %s", exc)
+            self._champion_tier_retry_at = time.monotonic() + 5.0
+            return dict(self._champion_tiers)
+        finally:
+            self._champion_tier_task = None
 
     # -- Session 生命周期 ---------------------------------------------------
     def begin_session(self, session_id: Optional[int] = None) -> None:

@@ -99,6 +99,7 @@ if PYSIDE6_AVAILABLE:  # pragma: no cover
             self._timers: list = []
             self._overlay_user_visible = True
             self._last_overlay_payload: list = []
+            self._last_champ_select_tier_signature = None
             self._last_applied_trace_id = 0
             #: HIDDEN / PREVIEW / LIVE —— 预览期间必须屏蔽真实游戏的清理逻辑
             self.overlay_mode: OverlayMode = OverlayMode.HIDDEN
@@ -113,7 +114,8 @@ if PYSIDE6_AVAILABLE:  # pragma: no cover
 
         def _notify_overlay_change(self, changed_fields: set[str]) -> None:
             """可能由引擎线程调用；Signal 会排队到主线程执行。"""
-            if "offers" in changed_fields or "overlay_visible" in changed_fields:
+            if ({"offers", "overlay_visible", "champ_select_current_tier",
+                 "champ_select_bench_tiers", "gameflow"} & changed_fields):
                 self._hub_bridge.changed.emit()
 
         # -- 生命周期 -------------------------------------------------------
@@ -252,6 +254,8 @@ if PYSIDE6_AVAILABLE:  # pragma: no cover
 
             window.show_overlay()
             window.set_status(True, "Preview")
+            window.set_champion_tiers(None, [], "")
+            self._last_champ_select_tier_signature = None
             window.set_offers(PREVIEW_OFFERS)
             self._last_overlay_payload = list(PREVIEW_OFFERS)
             self.overlay_mode = OverlayMode.PREVIEW
@@ -309,6 +313,31 @@ if PYSIDE6_AVAILABLE:  # pragma: no cover
             if self.overlay_mode is OverlayMode.PREVIEW:
                 overlay_log.debug("Preview cleanup skipped: mode=PREVIEW")
                 return
+
+            if snap.gameflow == "ChampSelect":
+                current = snap.champ_select_current_tier
+                bench = list(snap.champ_select_bench_tiers or [])
+                signature = (
+                    (current or {}).get("champion_id"),
+                    (current or {}).get("tier"),
+                    tuple((row.get("champion_id"), row.get("tier"),
+                           row.get("slot")) for row in bench),
+                    snap.champ_select_tier_scope,
+                )
+                if signature != self._last_champ_select_tier_signature:
+                    self._last_champ_select_tier_signature = signature
+                    self.overlay_window.set_champion_tiers(
+                        current, bench, snap.champ_select_tier_scope)
+                    overlay_log.info(
+                        "选人 T 级已绘制: current=%s tier=%s bench=%d scope=%s",
+                        (current or {}).get("name_cn") or "-",
+                        (current or {}).get("tier_label") or "—",
+                        len(bench), snap.champ_select_tier_scope)
+                else:
+                    self.overlay_window.refresh_champion_tier_positions()
+            elif self._last_champ_select_tier_signature is not None:
+                self._last_champ_select_tier_signature = None
+                self.overlay_window.set_champion_tiers(None, [], "")
 
             self.overlay_mode = OverlayMode.LIVE if payload else OverlayMode.HIDDEN
             trace = snap.perf_trace

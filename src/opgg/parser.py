@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from src.core.models import DataScope, OPGGAugmentStats
+from src.core.models import ChampionTierStats, DataScope, OPGGAugmentStats
 from src.utils.logger import get_tagged
 
 logger = get_tagged("opgg", __name__)
@@ -114,6 +114,50 @@ def parse_augment_stats(payload: str | bytes | dict[str, Any],
     return stats
 
 
+def parse_champion_tiers(payload: str | bytes | dict[str, Any],
+                         *, region: str = "kr", tier_scope: str = "ibsg",
+                         patch: str | None = None) -> dict[int, ChampionTierStats]:
+    """解析批量英雄 T 级接口。
+
+    真实字段路径：
+        data[].id
+        data[].average_stats.tier
+        data[].average_stats.rank
+    """
+    root = _as_payload(payload)
+    rows = root.get("data")
+    if not isinstance(rows, list) or not rows:
+        raise SchemaMismatchError("英雄 T 级列表为空或 data 不是数组")
+    result: dict[int, ChampionTierStats] = {}
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict):
+            raise SchemaMismatchError("英雄 T 级 data[%d] 不是对象" % index)
+        average = row.get("average_stats")
+        if not isinstance(average, dict):
+            raise SchemaMismatchError(
+                "英雄 T 级 data[%d] 缺少 average_stats" % index)
+        try:
+            champion_id = int(row["id"])
+            tier = int(average["tier"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise SchemaMismatchError(
+                "英雄 T 级 data[%d] 缺少 id/tier" % index) from exc
+        result[champion_id] = ChampionTierStats(
+            champion_id=champion_id,
+            tier=tier,
+            rank=(int(average["rank"]) if average.get("rank") is not None else None),
+            win_rate=(float(average["win_rate"])
+                      if average.get("win_rate") is not None else None),
+            pick_rate=(float(average["pick_rate"])
+                       if average.get("pick_rate") is not None else None),
+            play=(int(average["play"]) if average.get("play") is not None else None),
+            patch=patch,
+            region=region,
+            tier_scope=tier_scope,
+        )
+    return result
+
+
 def parse_meta_patch(payload: dict[str, Any]) -> str | None:
     """从 meta.version 取 data_patch。
 
@@ -127,6 +171,7 @@ def parse_meta_patch(payload: dict[str, Any]) -> str | None:
 
 
 __all__ = [
-    "parse_augments", "parse_augment_stats", "parse_meta_patch",
+    "parse_augments", "parse_augment_stats", "parse_champion_tiers",
+    "parse_meta_patch",
     "SchemaMismatchError", "REQUIRED_AUGMENT_FIELDS",
 ]

@@ -49,6 +49,7 @@ class PerfTrace:
     session_id: int = 0
     stage: Optional[int] = None
     augment_round: int = 0
+    slot_count: int = 3
     offer_version: int = 0
     trigger: str = ""
     offer_detect_ms: float = 0.0
@@ -235,6 +236,10 @@ class AppSnapshot:
     champion_id: Optional[int] = None
     champion_alias: Optional[str] = None
     champion_name: Optional[str] = None
+    #: 选人界面列表：当前选择与备选席 OP.GG T 级
+    champ_select_current_tier: Optional[dict] = None
+    champ_select_bench_tiers: list = field(default_factory=list)
+    champ_select_tier_scope: str = ""
     #: ChampSelect 阶段的动态候选英雄（玩家换英雄时会变）
     candidate_champion_id: Optional[int] = None
     candidate_champion_alias: Optional[str] = None

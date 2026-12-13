@@ -1,4 +1,4 @@
-"""三卡识别：ROI -> OCR -> normalize -> match -> augmentId，并做稳定性确认。"""
+"""3/4 卡识别：ROI -> OCR -> normalize -> match -> augmentId，并做稳定性确认。"""
 
 from __future__ import annotations
 
@@ -12,7 +12,12 @@ from src.data.augment_repository import AugmentRepository
 from src.ocr.capture import ScreenCapture
 from src.ocr.engine import OcrEngine
 from src.ocr.matcher import AugmentMatcher, normalize_text
-from src.ocr.roi import RoiSet
+from src.ocr.roi import (
+    RoiSet,
+    build_layout_probe_bounds,
+    build_roi_set,
+    detect_layout_count,
+)
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -20,6 +25,8 @@ logger = get_logger(__name__)
 DEFAULT_INTERVAL = 0.35
 DEFAULT_REQUIRED_STABLE = 3
 DEFAULT_TIMEOUT = 12.0
+ZERO_MATCH_RECOVERY_SECONDS = 3.0
+CAPTURE_RECOVERY_COOLDOWN_SECONDS = 6.0
 
 #: 同一个 slot 两次 OCR 之间的硬保护。
 #: 正常情况下优先用"连续两帧相同"快速确认；动画一直变化时由 0.35s
@@ -106,6 +113,7 @@ class CardReading:
 @dataclass
 class OfferSet:
     readings: list[CardReading] = field(default_factory=list)
+    slot_count: int = 3
     stable_count: int = 0
     #: 正在等待 OCR（动画中 / 未过最小间隔 / 上一帧识别失败）的卡槽下标（0 基）
     pending_slots: list[int] = field(default_factory=list)
@@ -115,15 +123,16 @@ class OfferSet:
     metrics: "ReadMetrics" = field(default_factory=lambda: ReadMetrics())
 
     @property
-    def signature(self) -> tuple[Optional[int], Optional[int], Optional[int]]:
+    def signature(self) -> tuple[Optional[int], ...]:
         ids = [r.augment_id for r in self.readings]
-        while len(ids) < 3:
+        while len(ids) < self.slot_count:
             ids.append(None)
-        return (ids[0], ids[1], ids[2])
+        return tuple(ids[:self.slot_count])
 
     @property
     def complete(self) -> bool:
-        return len(self.readings) == 3 and all(r.matched for r in self.readings)
+        return (len(self.readings) == self.slot_count
+                and all(r.matched for r in self.readings))
 
     @property
     def matched_slots(self) -> list[int]:
@@ -165,7 +174,7 @@ class ReadMetrics:
 
 
 class CardReader:
-    """三卡识别器。capture 可注入（便于测试）。"""
+    """3/4 卡识别器。capture 可注入（便于测试）。"""
 
     def __init__(self, capture, ocr_engine: OcrEngine | None = None,
                  matcher: AugmentMatcher | None = None,
@@ -181,9 +190,13 @@ class CardReader:
         #: 同一 slot 的最小 OCR 间隔（秒）
         self.min_slot_ocr_interval = float(min_slot_ocr_interval)
         self.clock = clock or time.monotonic
+        #: 本局动态布局数量（3 或 4）。首帧用视觉证据判断。
+        self.layout_count = 3
+        self._layout_locked = False
+        self._layout_misses = 0
         #: 每个 slot 上次 OCR 的时间
-        self._slot_ocr_at: list[float] = [float("-inf")] * 3
-        self.slot_states: list[SlotOcrState] = [SlotOcrState.UNCHANGED] * 3
+        self._slot_ocr_at: list[float] = [float("-inf")] * 4
+        self.slot_states: list[SlotOcrState] = [SlotOcrState.UNCHANGED] * 4
         #: 性能统计（验收用）
         self.ocr_calls = 0
         self.deferred = 0
@@ -192,21 +205,26 @@ class CardReader:
         self._slot_hashes: list[str] | None = None
         self._slot_readings: list[CardReading] | None = None
         #: 换牌候选帧：同一新帧连续出现两次后才允许 OCR
-        self._slot_candidate_hash: list[Optional[str]] = [None, None, None]
-        self._slot_candidate_count: list[int] = [0, 0, 0]
-        self._slot_changed_since: list[Optional[float]] = [None, None, None]
+        self._slot_candidate_hash: list[Optional[str]] = [None, None, None, None]
+        self._slot_candidate_count: list[int] = [0, 0, 0, 0]
+        self._slot_changed_since: list[Optional[float]] = [None, None, None, None]
         #: 每个 slot 上一次"识别失败"的那一帧哈希：同一帧不重复重试
-        self._slot_failed_hash: list[Optional[str]] = [None, None, None]
-        self._slot_failed_at: list[float] = [float("-inf")] * 3
-        self._slot_failed_attempts: list[int] = [0, 0, 0]
+        self._slot_failed_hash: list[Optional[str]] = [None, None, None, None]
+        self._slot_failed_at: list[float] = [float("-inf")] * 4
+        self._slot_failed_attempts: list[int] = [0, 0, 0, 0]
         #: 每个 slot 上次"确认过"的卡面图（用来判断是动画还是真换牌）
-        self._slot_ref_image: list[Any] = [None, None, None]
+        self._slot_ref_image: list[Any] = [None, None, None, None]
         #: 每个 slot 进入"等确认"状态的起始时间（用于长时间确认不出来的兜底）
-        self._slot_pending_since: list[Optional[float]] = [None, None, None]
+        self._slot_pending_since: list[Optional[float]] = [None, None, None, None]
         #: 每个 slot 最近一次采样的哈希（兜底降级时用来避免重复重试同一帧）
-        self._slot_sample_hash: list[Optional[str]] = [None, None, None]
+        self._slot_sample_hash: list[Optional[str]] = [None, None, None, None]
         #: 统计：被判定为"只是动画"而忽略的帧数（性能/行为观测）
         self.cosmetic_ignored = 0
+        #: 常驻多局后若截图会话失步，连续全部未识别时自动重建。
+        self._zero_match_streak = 0
+        self._zero_match_since: Optional[float] = None
+        self._last_capture_recovery_at = float("-inf")
+        self._last_layout_change_at = float("-inf")
 
     # -- 内部 ---------------------------------------------------------------
     def _matcher(self) -> AugmentMatcher:
@@ -215,11 +233,30 @@ class CardReader:
         return self.matcher
 
     def _roi(self) -> RoiSet:
-        return self.capture.build_roi_set()
+        try:
+            return self.capture.build_roi_set(self.layout_count)
+        except TypeError:
+            if self.layout_count == 3:
+                return self.capture.build_roi_set()
+            width, height = self.capture.size
+            return build_roi_set(width, height, count=self.layout_count)
+
+    def _switch_layout(self, count: int, reason: str = "") -> None:
+        if count not in (3, 4) or count == self.layout_count:
+            self._layout_locked = True
+            self._layout_misses = 0
+            return
+        previous = self.layout_count
+        self.layout_count = int(count)
+        self._layout_locked = True
+        self._layout_misses = 0
+        self._last_layout_change_at = self.clock()
+        self.reset_slots("布局 %s→%s %s" % (previous, count, reason))
+        logger.info("检测到海克斯候选布局: %s 卡", count)
 
     # -- 单次识别 -----------------------------------------------------------
     def read_once(self) -> OfferSet:
-        """一次扫描：屏幕只抓一次，三张卡在内存里裁。
+        """一次扫描：屏幕只抓一次，3/4 张卡在内存里裁。
 
         **识别状态机**（与"OP.GG 数据状态"完全分开）：
 
@@ -238,7 +275,6 @@ class CardReader:
                * 认出不同 augmentID   → RECOGNIZED(新 id)（真换牌完成）
                * 没认出来             → 变化大才 CHANGED_PENDING，否则保持 RECOGNIZED
         """
-        roi = self._roi()
         matcher = self._matcher()
         readings: list[CardReading] = []
         hashes: list[Optional[str]] = []
@@ -249,19 +285,31 @@ class CardReader:
         screenshot_ms = 0.0
         ocr_ms = 0.0
         stabilize_ms = 0.0
-        slot_ocr_calls = [0, 0, 0]
+        slot_ocr_calls = [0] * self.layout_count
 
         band = None
         frame = None
+        size = getattr(self.capture, "size", None)
         try:
-            band = roi.capture_bounds()
             screenshot_started = time.perf_counter()
+            if size is not None and not self._layout_locked:
+                band = build_layout_probe_bounds(*size)
+            else:
+                band = self._roi().capture_bounds()
             frame = self.capture.grab_region(band)
             screenshot_ms = (time.perf_counter() - screenshot_started) * 1000.0
         except Exception as exc:  # noqa: BLE001
             logger.warning("整条名称带截图失败: %s", exc)
 
-        for index in range(3):
+        if frame is not None and band is not None and size is not None \
+                and not self._layout_locked:
+            detected = detect_layout_count(frame, *size)
+            if detected is not None:
+                self._switch_layout(detected, "首帧视觉检测")
+                slot_ocr_calls = [0] * self.layout_count
+
+        roi = self._roi()
+        for index in range(self.layout_count):
             box = roi.title_box(index)
             image = (_slice(frame, band, box)
                      if (frame is not None and band is not None) else None)
@@ -443,6 +491,33 @@ class CardReader:
 
         self._slot_hashes = hashes
         self._slot_readings = readings
+        layout_fallback_attempted = False
+        if not any(reading.matched for reading in readings):
+            self._layout_misses += 1
+            if self._layout_misses >= 2:
+                # 3/4 卡背景差异很大，纯视觉分数在部分皮肤下会出现歧义。
+                # 连续两次全槽失败时强制尝试另一布局，避免永远困在错误 ROI。
+                alternate = 4 if self.layout_count == 3 else 3
+                logger.info("当前 %s 卡布局连续未匹配，强制尝试 %s 卡布局",
+                            self.layout_count, alternate)
+                self._switch_layout(alternate, "连续未识别回退")
+                layout_fallback_attempted = True
+        else:
+            self._layout_misses = 0
+            self._layout_locked = True
+        if any(reading.matched for reading in readings):
+            self._zero_match_streak = 0
+            self._zero_match_since = None
+        else:
+            if self._zero_match_since is None:
+                self._zero_match_since = now
+            self._zero_match_streak += 1
+            if (not layout_fallback_attempted
+                    and now - self._zero_match_since
+                    >= ZERO_MATCH_RECOVERY_SECONDS
+                    and now - self._last_capture_recovery_at
+                    >= CAPTURE_RECOVERY_COOLDOWN_SECONDS):
+                self._recover_capture_session(now)
         total_ms = (time.perf_counter() - wall_started) * 1000.0
         metrics = ReadMetrics(
             screenshot_ms=screenshot_ms,
@@ -454,9 +529,38 @@ class CardReader:
             slot_ocr_calls=slot_ocr_calls,
         )
         offer = OfferSet(readings=readings, pending_slots=pending,
-                         confirmed_slots=confirmed, metrics=metrics)
-        logger.debug("三卡识别: %s", offer.describe())
+                         confirmed_slots=confirmed, metrics=metrics,
+                         slot_count=self.layout_count)
+        logger.debug("卡牌识别: %s", offer.describe())
         return offer
+
+    def _recover_capture_session(self, now: float) -> None:
+        """重建截图会话，并清空与旧会话绑定的帧级失败缓存。"""
+        recover = getattr(self.capture, "recover_capture_session", None)
+        if recover is None:
+            self._zero_match_streak = 0
+            return
+        try:
+            recover()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("重建截图会话失败: %s", exc)
+            self._zero_match_streak = 0
+            return
+        self._last_capture_recovery_at = now
+        self._zero_match_streak = 0
+        self._zero_match_since = None
+        self._layout_locked = False
+        self._layout_misses = 0
+        self._probe_hash = None
+        # 保留 _slot_readings（已确认快照），只丢弃帧缓存。
+        self._slot_hashes = None
+        self._slot_sample_hash = [None, None, None, None]
+        self._slot_failed_hash = [None, None, None, None]
+        self._slot_failed_attempts = [0, 0, 0, 0]
+        self._slot_candidate_hash = [None, None, None, None]
+        self._slot_candidate_count = [0, 0, 0, 0]
+        self._slot_changed_since = [None, None, None, None]
+        logger.warning("连续全槽未识别，已自动重建截图会话并清空帧缓存")
 
     # -- 窗口外的低成本检测（不做 OCR） --------------------------------------
     def reset_slots(self, reason: str = "") -> None:
@@ -466,22 +570,23 @@ class CardReader:
         """
         self._slot_hashes = None
         self._slot_readings = None
-        self._slot_ref_image = [None, None, None]
-        self._slot_failed_hash = [None, None, None]
-        self._slot_failed_at = [float("-inf")] * 3
-        self._slot_failed_attempts = [0, 0, 0]
-        self._slot_pending_since = [None, None, None]
-        self._slot_sample_hash = [None, None, None]
-        self._slot_candidate_hash = [None, None, None]
-        self._slot_candidate_count = [0, 0, 0]
-        self._slot_changed_since = [None, None, None]
-        self.slot_states = [SlotOcrState.UNCHANGED] * 3
+        self._slot_ref_image = [None] * 4
+        self._slot_failed_hash = [None] * 4
+        self._slot_failed_at = [float("-inf")] * 4
+        self._slot_failed_attempts = [0] * 4
+        self._slot_pending_since = [None] * 4
+        self._slot_sample_hash = [None] * 4
+        self._slot_candidate_hash = [None] * 4
+        self._slot_candidate_count = [0] * 4
+        self._slot_changed_since = [None] * 4
+        self.slot_states = [SlotOcrState.UNCHANGED] * 4
         if reason:
             logger.info("逐槽基线已清空（%s）→ 下一次全量识别", reason)
 
     def pending_slots(self) -> list[int]:
         """当前处于 CHANGED_PENDING（识别中…）的卡槽下标。"""
-        return [index for index, state in enumerate(self.slot_states)
+        return [index for index, state in enumerate(
+                    self.slot_states[:self.layout_count])
                 if state is SlotOcrState.CHANGED_PENDING]
 
     def pending_age(self, index: int) -> float:
@@ -506,7 +611,7 @@ class CardReader:
                 index = int(slot)
             except (TypeError, ValueError):
                 continue
-            if not 0 <= index < 3 or not self._slot_readings:
+            if not 0 <= index < self.layout_count or not self._slot_readings:
                 continue
             self._slot_readings[index] = CardReading(
                 index=index + 1, raw_text="", normalized="", augment_id=None,
@@ -538,7 +643,7 @@ class CardReader:
                 index = int(slot)
             except (TypeError, ValueError):
                 continue
-            if not 0 <= index < 3:
+            if not 0 <= index < self.layout_count:
                 continue
             self._slot_failed_hash[index] = None
             self._slot_failed_attempts[index] = 0
@@ -556,14 +661,19 @@ class CardReader:
         """
         self.probe_calls += 1
         try:
-            roi = self._roi()
-            band = roi.capture_bounds()
+            size = getattr(self.capture, "size", None)
+            band = (build_layout_probe_bounds(*size) if size is not None
+                    else self._roi().capture_bounds())
             frame = self.capture.grab_region(band)
         except Exception as exc:  # noqa: BLE001 - 截图失败不能影响主循环
             logger.debug("低功耗检测截图失败: %s", exc)
             return BandFeature()
         if frame is None:
             return BandFeature()
+        if size is not None and not self._layout_locked:
+            detected = detect_layout_count(frame, *size)
+            if detected is not None:
+                self._switch_layout(detected, "watchdog")
         digest = _hash_image(frame)
         try:
             mean_brightness = float(frame.mean())
@@ -579,7 +689,7 @@ class CardReader:
     # -- 稳定确认 -----------------------------------------------------------
     def wait_for_stable(self, timeout: float = DEFAULT_TIMEOUT,
                         should_continue=None) -> Optional[OfferSet]:
-        """连续 required_stable 次结果一致且三张都匹配，才判定为 CONFIRMED。
+        """连续 required_stable 次结果一致且全部卡牌匹配，才判定为 CONFIRMED。
 
         should_continue: 可选回调，返回 False 时提前退出（例如玩家已选完）。
         """
@@ -603,7 +713,7 @@ class CardReader:
                 offer.stable_count = repeat
                 best = offer
                 if repeat >= self.required_stable:
-                    logger.info("三卡识别 CONFIRMED (连续 %d 次): %s",
+                    logger.info("卡牌识别 CONFIRMED (连续 %d 次): %s",
                                 repeat, offer.describe())
                     return offer
             else:
@@ -613,7 +723,7 @@ class CardReader:
             time.sleep(self.interval)
 
         if best is not None:
-            logger.info("三卡识别超时未稳定 (连续 %d 次): %s",
+            logger.info("卡牌识别超时未稳定 (连续 %d 次): %s",
                         repeat, best.describe())
         return None
 

@@ -1,6 +1,6 @@
 """Overlay 窗口：透明 / 无边框 / 置顶 / 鼠标穿透。
 
-Day 4：显示三张海克斯卡片（名称 / 强度 / 欢迎度 / ★推荐）。
+显示 3/4 张海克斯卡片（名称 / 强度 / 欢迎度 / ★推荐）。
 
 PySide6 采用「导入即尝试、失败则降级」的方式，
 保证未安装 PySide6 时项目其它模块仍可正常 import。
@@ -12,8 +12,16 @@ import ctypes
 import sys
 from typing import Sequence
 
+from src.overlay.client_geometry import league_client_window_rect
 from src.overlay.geometry import overlay_card_positions
 from src.ocr.roi import build_roi_set
+from src.overlay.tier_badges import (
+    BENCH_SLOT_COUNT,
+    bench_tier_badge_positions,
+    champion_tier_badge_size,
+    current_tier_badge_position,
+    tier_badge,
+)
 from src.overlay.widgets import (
     CARD_STYLE,
     STYLE,
@@ -62,6 +70,33 @@ def _enable_click_through(widget) -> None:
 
 if PYSIDE6_AVAILABLE:  # pragma: no cover - 需要安装 PySide6
 
+    class ChampionTierBadge(QtWidgets.QLabel):
+        """紧凑的英雄强度徽章。"""
+
+        def __init__(self, parent=None) -> None:
+            super().__init__(parent)
+            self.setAlignment(QtCore.Qt.AlignCenter)
+            self.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents, True)
+            self.hide()
+
+        def update_badge(self, row: dict | None, kind: str,
+                         scope: str = "") -> None:
+            tier = (row or {}).get("tier")
+            background, foreground, text = tier_badge(tier)
+            name = (row or {}).get("name_cn") or "未知英雄"
+            prefix = "当前选择" if kind == "current" else "备选席"
+            tooltip = "%s：%s\n强度：%s" % (prefix, name, text)
+            if scope:
+                tooltip += "\n数据：%s" % scope
+            self.setText(text)
+            self.setToolTip(tooltip)
+            self.setStyleSheet(
+                "QLabel {"
+                "background-color:%s;color:%s;font-size:12px;"
+                "font-weight:800;border:1px solid rgba(255,255,255,55);"
+                "border-radius:5px;padding:0;"
+                "}" % (background, foreground))
+
     class AugmentCard(QtWidgets.QFrame):
         """单个海克斯信息卡。"""
 
@@ -106,7 +141,7 @@ if PYSIDE6_AVAILABLE:  # pragma: no cover - 需要安装 PySide6
             self.setStyleSheet(CARD_STYLE)
 
     class OverlayWindow(QtWidgets.QWidget):
-        """全屏透明覆盖层：状态面板 + 三张海克斯卡片。"""
+        """全屏透明覆盖层：状态面板 + 3/4 张海克斯卡片。"""
 
         def __init__(self, screen_index: int = 0, opacity: int = 100,
                      offset_x: int = 0, offset_y: int = 0) -> None:
@@ -140,11 +175,17 @@ if PYSIDE6_AVAILABLE:  # pragma: no cover - 需要安装 PySide6
             panel_layout.addWidget(self._title)
             panel_layout.addWidget(self._status)
 
-            self._cards = [AugmentCard(self) for _ in range(3)]
+            self._cards = [AugmentCard(self) for _ in range(4)]
             for card in self._cards:
                 card.hide()
 
-            self._place_on_screen()
+            self._tier_current_badge = ChampionTierBadge(self)
+            self._tier_bench_badges = [
+                ChampionTierBadge(self) for _ in range(BENCH_SLOT_COUNT)
+            ]
+
+            self._last_card_count = 3
+            self._place_on_screen(3)
 
         def _select_screen(self, screen_index: int):
             screens = QtGui.QGuiApplication.screens()
@@ -158,26 +199,27 @@ if PYSIDE6_AVAILABLE:  # pragma: no cover - 需要安装 PySide6
             geometry = self._screen.geometry()
             return (geometry.width(), geometry.height())
 
-        def _place_on_screen(self) -> None:
+        def _place_on_screen(self, count: int = 3) -> None:
             if self._screen is None:
                 return
             geometry = self._screen.geometry()
             self.setGeometry(geometry)
+            width, height = self.screen_size()
             self._panel.adjustSize()
             self._panel.move(24, 24)
 
-            width, height = self.screen_size()
-            self._roi = build_roi_set(width, height)
+            self._roi = build_roi_set(width, height, count=count)
             # 位置计算抽到 src/overlay/geometry.py（纯几何，可单测）：
             # 默认整体在卡片下方 70px 处，避免遮挡海克斯描述文字。
             positions = overlay_card_positions(width, height,
                                                offset_x=self.offset_x,
                                                offset_y=self.offset_y,
-                                               count=len(self._cards))
-            for card, (left, top, card_width) in zip(self._cards, positions):
+                                               count=count)
+            for card, (left, top, card_width) in zip(self._cards[:count], positions):
                 card.setFixedWidth(max(180, card_width))
                 card.adjustSize()
                 card.move(left, top)
+            self._last_card_count = count
 
         def set_opacity(self, opacity: int) -> None:
             """透明度 0~100。"""
@@ -187,23 +229,101 @@ if PYSIDE6_AVAILABLE:  # pragma: no cover - 需要安装 PySide6
         def set_offset(self, offset_x: int, offset_y: int) -> None:
             """整体位置偏移（像素）。"""
             self.offset_x, self.offset_y = int(offset_x), int(offset_y)
-            self._place_on_screen()
+            self._place_on_screen(self._last_card_count)
 
         def set_status(self, lcu_connected: bool, phase: str | None = None) -> None:
             _, status = overlay_text(APP_NAME, lcu_connected, phase)
             self._status.setText(status)
+
+        def set_champion_tiers(self, current: dict | None,
+                               bench: Sequence[dict] | None,
+                               scope: str = "") -> None:
+            """把紧凑 T 级徽章贴到当前英雄和对应备选席下方。"""
+            bench = list(bench or [])
+            if current is None and not bench:
+                self._hide_champion_tiers()
+                return
+
+            self._tier_current_badge.update_badge(current, "current", scope)
+            row_by_slot = {}
+            for index, row in enumerate(bench):
+                try:
+                    slot = int(row.get("slot") or index + 1)
+                except (TypeError, ValueError):
+                    slot = index + 1
+                if 1 <= slot <= BENCH_SLOT_COUNT:
+                    row_by_slot[slot] = row
+            active_bench_badges = []
+            for slot, badge in enumerate(self._tier_bench_badges, start=1):
+                row = row_by_slot.get(slot)
+                if row is None:
+                    badge.hide()
+                    badge.setToolTip("")
+                else:
+                    badge.update_badge(row, "bench", scope)
+                    active_bench_badges.append(badge)
+
+            self._position_champion_tiers()
+            if current is not None:
+                self._tier_current_badge.raise_()
+                self._tier_current_badge.show()
+            for badge in active_bench_badges:
+                badge.raise_()
+                badge.show()
+
+        def refresh_champion_tier_positions(self) -> None:
+            """客户端窗口移动或尺寸变化时重新贴合徽章。"""
+            if not self._tier_current_badge.isHidden() or any(
+                    not badge.isHidden() for badge in self._tier_bench_badges):
+                self._position_champion_tiers()
+
+        def _hide_champion_tiers(self) -> None:
+            self._tier_current_badge.hide()
+            for badge in self._tier_bench_badges:
+                badge.hide()
+
+        def _position_champion_tiers(self) -> None:
+            screen_width, screen_height = self.screen_size()
+            client = league_client_window_rect()
+            if client is not None and self._screen is not None:
+                screen_rect = self._screen.geometry()
+                origin_x, origin_y = screen_rect.left(), screen_rect.top()
+                client_width, client_height = client.width, client.height
+                offset_x, offset_y = client.left - origin_x, client.top - origin_y
+            else:
+                origin_x = origin_y = 0
+                client_width, client_height = screen_width, screen_height
+                offset_x = offset_y = 0
+
+            badge_width, badge_height = champion_tier_badge_size(
+                client_width, client_height)
+            for badge in [self._tier_current_badge, *self._tier_bench_badges]:
+                badge.setFixedSize(badge_width, badge_height)
+
+            current_x, current_y = current_tier_badge_position(
+                client_width, client_height, badge_width, badge_height)
+            self._tier_current_badge.move(offset_x + current_x,
+                                          offset_y + current_y)
+            bench_positions = bench_tier_badge_positions(
+                client_width, client_height, badge_width, badge_height)
+            for badge, (left, top) in zip(self._tier_bench_badges,
+                                          bench_positions):
+                badge.move(offset_x + left, offset_y + top)
 
         def set_offers(self, offers: Sequence[dict] | None) -> None:
             self.update_offers(offers)
 
         def update_offers(self, offers: Sequence[dict] | None,
                           pending_slots=()) -> None:
-            """更新三张卡（**只接受已确认快照**）。
+            """更新 3/4 张卡（**只接受已确认快照**）。
 
             `pending_slots` 只是传给 Debug 用的内部标记，**不影响任何 UI 文案**：
             刷新/动画期间调用方应当继续传上一份完整快照。
             """
             items = [dict(o) for o in (offers or [])]
+            count = len(items) if len(items) in (3, 4) else self._last_card_count
+            if count != self._last_card_count:
+                self._place_on_screen(count)
             for slot in pending_slots or ():
                 try:
                     index = int(slot)

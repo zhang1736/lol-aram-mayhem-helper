@@ -128,6 +128,24 @@ class AugmentOffer(BaseModel):
     matched: bool = True
 
 
+class ChampionTierStats(BaseModel):
+    """OP.GG 英雄强度 T 级（ARAM 指定地区/段位）。"""
+
+    champion_id: int
+    tier: int
+    rank: Optional[int] = None
+    win_rate: Optional[float] = None
+    pick_rate: Optional[float] = None
+    play: Optional[int] = None
+    patch: Optional[str] = None
+    region: str = "kr"
+    tier_scope: str = "ibsg"
+
+    @property
+    def label(self) -> str:
+        return "OP" if self.tier == 0 else "T%d" % self.tier
+
+
 class OPGGAugmentStats(AugmentStats):
     """OP.GG 海克斯统计（Day 4 对外命名）。
 
@@ -161,6 +179,7 @@ __all__ = [
     "AugmentInfo",
     "AugmentStats",
     "AugmentOffer",
+    "ChampionTierStats",
     "DiagnosticSnapshot",
     "utc_now",
 ]

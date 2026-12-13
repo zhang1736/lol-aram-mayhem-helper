@@ -9,7 +9,7 @@
     changedSlots 本次变化（被刷新）的卡槽下标，0 基
     rerolledSlots 本阶段内已经刷新过的卡槽集合
 
-三卡槽是**独立刷新**的：一次刷新只换一个槽。
+卡槽（3 或 4 个）是**独立刷新**的：一次刷新只换一个槽。
 """
 
 from __future__ import annotations
@@ -70,6 +70,7 @@ class GameSession:
     stage: Optional[int] = None
     #: 本局实际出现的第几次海克斯；不依赖等级，支持 5 轮以上。
     augment_round: int = 0
+    slot_count: int = SLOT_COUNT
     level: Optional[int] = None
 
     #: 牌面版本号（原 rollIndex）
@@ -149,6 +150,7 @@ class GameSession:
             self.level = expected_level
         self.offer_version = 1
         self.current_offers = list(offers)
+        self.slot_count = len(self.current_offers)
         self.changed_slots = []
         self.rerolled_slots = set()
         self.seen_augments.update(self.current_offers)
@@ -160,6 +162,7 @@ class GameSession:
         self.offer_version = offer_version
         self.changed_slots = sorted(changed_slots)
         self.current_offers = list(offers)
+        self.slot_count = len(self.current_offers)
         self.rerolled_slots.update(self.changed_slots)
         self.seen_augments.update(self.current_offers)
 
@@ -168,7 +171,7 @@ class GameSession:
             self.previous_offers = list(self.current_offers)
 
     def all_slots_rerolled(self) -> bool:
-        return self.rerolled_slots == set(range(SLOT_COUNT))
+        return self.rerolled_slots == set(range(self.slot_count))
 
     # -- 生命周期 -----------------------------------------------------------
     def reset(self) -> None:
@@ -184,6 +187,7 @@ class GameSession:
         self.final_champion_name = None
         self.stage = None
         self.augment_round = 0
+        self.slot_count = SLOT_COUNT
         self.level = None
         self.offer_version = 0
         self.current_offers = []

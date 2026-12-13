@@ -30,6 +30,7 @@ CA_BUNDLE = paths.resource_dir() / "certs" / "windows_ca_bundle.pem"
 
 AUGMENTS_PATH = "/api/contents/stats/champions/%d/aram-augments"
 CHAMPION_STATS_PATH = "/api/{region}/champions/aram/{champion_id}/none"
+CHAMPION_TIER_LIST_PATH = "/api/{region}/champions/aram"
 
 
 def verify_option():
@@ -104,5 +105,12 @@ class OpggClient:
         path = CHAMPION_STATS_PATH.format(region=region, champion_id=champion_id)
         return await self._get_json(f"{path}?tier={tier}")
 
+    async def get_champion_tier_list(self, region: str = "kr",
+                                     tier: str = "ibsg") -> dict[str, Any]:
+        """一次获取当前地区/段位全部 ARAM 英雄的 T 级。"""
+        path = CHAMPION_TIER_LIST_PATH.format(region=region)
+        return await self._get_json(f"{path}?tier={tier}")
 
-__all__ = ["OpggClient", "OpggError", "verify_option", "CA_BUNDLE"]
+
+__all__ = ["OpggClient", "OpggError", "verify_option", "CA_BUNDLE",
+           "CHAMPION_TIER_LIST_PATH"]

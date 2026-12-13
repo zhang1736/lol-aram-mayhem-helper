@@ -1,9 +1,9 @@
 """海克斯识别流程状态机与推荐计算。
 
-重要：ARAM: Mayhem 是**三卡槽独立刷新**机制（实机确认）：
+重要：ARAM: Mayhem 的卡槽（3 或 4 个）是**独立刷新**机制：
     [A,B,C] -> [A,D,C] -> [A,D,E] -> [F,D,E]
 每次刷新只替换被点的那一个卡槽，因此：
-    * 不做"整组三张连续一致"的防抖（会把正常刷新吃掉）
+    * 不做"整组全部卡牌连续一致"的防抖（会把正常刷新吃掉）
     * 以 slot 为单位检测变化，只重算变化的槽
     * 版本号叫 offerVersion（不再是 rollIndex）
 """
@@ -60,6 +60,7 @@ class AugmentFlow:
         self.state = AugmentFlowState.WAIT_AUGMENT
         self.stage: Optional[int] = None
         self.augment_round: int = 0
+        self.slot_count: int = SLOT_COUNT
         self.offer_version: int = 0
         self.last_signature: Optional[tuple] = None
         self._last_transition_at: dict[tuple[str, str], float] = {}
@@ -105,6 +106,7 @@ class AugmentFlow:
 
         if is_new_round:
             self.stage = stage
+            self.slot_count = len(sig)
             if augment_round is not None:
                 self.augment_round = int(augment_round)
             elif self.augment_round <= 0:
@@ -139,7 +141,7 @@ class AugmentFlow:
             offer_version=self.offer_version,
             changed_slots=list(changed),
             rerolled_slots=sorted(self.rerolled_slots),
-            offers=[sig[i] if i < len(sig) else None for i in range(SLOT_COUNT)],
+            offers=list(sig),
             is_new_stage=is_new_stage,
             is_new_round=is_new_round,
         )
@@ -149,12 +151,13 @@ class AugmentFlow:
     @property
     def all_slots_rerolled(self) -> bool:
         """三个卡槽是否都已刷新过（应可得到 [0, 1, 2]）。"""
-        return self.rerolled_slots == set(range(SLOT_COUNT))
+        return self.rerolled_slots == set(range(self.slot_count))
 
     def reset(self) -> None:
         self.state = AugmentFlowState.WAIT_AUGMENT
         self.stage = None
         self.augment_round = 0
+        self.slot_count = SLOT_COUNT
         self.offer_version = 0
         self.last_signature = None
         self.changed_slots = []
