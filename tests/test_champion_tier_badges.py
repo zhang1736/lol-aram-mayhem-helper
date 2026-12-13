@@ -10,8 +10,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from src.overlay.tier_badges import (  # noqa: E402
     BENCH_SLOT_COUNT,
+    bench_tier_badge_size,
     bench_tier_badge_positions,
-    champion_tier_badge_size,
+    current_tier_badge_size,
     tier_badge,
 )
 
@@ -32,11 +33,11 @@ def test_tier_badge_colors_and_labels(tier, label, background) -> None:
 
 
 def test_bench_badge_positions_keep_lcu_order() -> None:
-    width, height = champion_tier_badge_size(1280, 720)
+    width, height = bench_tier_badge_size(1280, 720)
     positions = bench_tier_badge_positions(1280, 720, width, height)
     assert len(positions) == BENCH_SLOT_COUNT
     assert [left for left, _top in positions] == [
-        363, 430, 497, 564, 631, 698, 765, 832, 899, 966,
+        366, 433, 500, 567, 634, 701, 768, 835, 902, 969,
     ]
     assert all(current[0] < following[0]
                for current, following in zip(positions, positions[1:]))
@@ -44,7 +45,7 @@ def test_bench_badge_positions_keep_lcu_order() -> None:
 
 
 def test_bench_badge_positions_scale_without_accumulating_drift() -> None:
-    width, height = champion_tier_badge_size(2560, 1440)
+    width, height = bench_tier_badge_size(2560, 1440)
     positions = bench_tier_badge_positions(2560, 1440, width, height)
     centers = [left + width // 2 for left, _top in positions]
     assert centers == [756, 890, 1024, 1158, 1292,
@@ -52,10 +53,10 @@ def test_bench_badge_positions_scale_without_accumulating_drift() -> None:
 
 
 def test_tier_badges_are_compact_and_scale_with_client_window() -> None:
-    small = champion_tier_badge_size(1280, 720)
-    large = champion_tier_badge_size(2560, 1440)
-    assert small == (30, 19)
-    assert large == (60, 38)
+    assert current_tier_badge_size(1280, 720) == (30, 19)
+    assert current_tier_badge_size(2560, 1440) == (60, 38)
+    assert bench_tier_badge_size(1280, 720) == (24, 17)
+    assert bench_tier_badge_size(2560, 1440) == (48, 34)
 
 
 def test_champion_tier_widgets_are_positioned_per_bench_slot(qapp) -> None:

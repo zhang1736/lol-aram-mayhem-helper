@@ -42,11 +42,19 @@ def tier_badge(tier: Optional[int]) -> tuple[str, str, str]:
     return TIER_BADGE_COLORS.get(key, TIER_BADGE_COLORS[-1])
 
 
-def champion_tier_badge_size(client_width: int,
-                             client_height: int) -> tuple[int, int]:
-    """返回随客户端窗口缩放的徽章尺寸。"""
+def current_tier_badge_size(client_width: int,
+                            client_height: int) -> tuple[int, int]:
+    """当前英雄徽章尺寸。"""
     width = max(28, round(int(client_width) * 30 / CHAMP_SELECT_BASE_WIDTH))
     height = max(18, round(int(client_height) * 19 / CHAMP_SELECT_BASE_HEIGHT))
+    return width, height
+
+
+def bench_tier_badge_size(client_width: int,
+                          client_height: int) -> tuple[int, int]:
+    """顶部备选席徽章尺寸：仅占席位宽度的约 35%，避免显得过宽。"""
+    width = max(22, round(int(client_width) * 24 / CHAMP_SELECT_BASE_WIDTH))
+    height = max(16, round(int(client_height) * 17 / CHAMP_SELECT_BASE_HEIGHT))
     return width, height
 
 
@@ -82,7 +90,8 @@ def bench_tier_badge_positions(client_width: int, client_height: int,
 __all__ = [
     "TIER_BADGE_COLORS",
     "tier_badge",
-    "champion_tier_badge_size",
+    "current_tier_badge_size",
+    "bench_tier_badge_size",
     "current_tier_badge_position",
     "bench_tier_badge_positions",
     "BENCH_SLOT_COUNT",

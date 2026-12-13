@@ -17,8 +17,9 @@ from src.overlay.geometry import overlay_card_positions
 from src.ocr.roi import build_roi_set
 from src.overlay.tier_badges import (
     BENCH_SLOT_COUNT,
+    bench_tier_badge_size,
     bench_tier_badge_positions,
-    champion_tier_badge_size,
+    current_tier_badge_size,
     current_tier_badge_position,
     tier_badge,
 )
@@ -92,9 +93,9 @@ if PYSIDE6_AVAILABLE:  # pragma: no cover - 需要安装 PySide6
             self.setToolTip(tooltip)
             self.setStyleSheet(
                 "QLabel {"
-                "background-color:%s;color:%s;font-size:12px;"
+                "background-color:%s;color:%s;font-size:11px;"
                 "font-weight:800;border:1px solid rgba(255,255,255,55);"
-                "border-radius:5px;padding:0;"
+                "border-radius:4px;padding:0;"
                 "}" % (background, foreground))
 
     class AugmentCard(QtWidgets.QFrame):
@@ -295,17 +296,20 @@ if PYSIDE6_AVAILABLE:  # pragma: no cover - 需要安装 PySide6
                 client_width, client_height = screen_width, screen_height
                 offset_x = offset_y = 0
 
-            badge_width, badge_height = champion_tier_badge_size(
+            current_width, current_height = current_tier_badge_size(
                 client_width, client_height)
-            for badge in [self._tier_current_badge, *self._tier_bench_badges]:
-                badge.setFixedSize(badge_width, badge_height)
+            bench_width, bench_height = bench_tier_badge_size(
+                client_width, client_height)
+            self._tier_current_badge.setFixedSize(current_width, current_height)
+            for badge in self._tier_bench_badges:
+                badge.setFixedSize(bench_width, bench_height)
 
             current_x, current_y = current_tier_badge_position(
-                client_width, client_height, badge_width, badge_height)
+                client_width, client_height, current_width, current_height)
             self._tier_current_badge.move(offset_x + current_x,
                                           offset_y + current_y)
             bench_positions = bench_tier_badge_positions(
-                client_width, client_height, badge_width, badge_height)
+                client_width, client_height, bench_width, bench_height)
             for badge, (left, top) in zip(self._tier_bench_badges,
                                           bench_positions):
                 badge.move(offset_x + left, offset_y + top)
