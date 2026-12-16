@@ -55,6 +55,23 @@ PREVIEW_OFFERS = [
      "popular": 0.84, "recommended": False},
 ]
 
+#: 测试 T 级徽章显示用的模拟数据（覆盖 OP / T1~T5 全部颜色与 10 个备选席）
+TIER_PREVIEW_SCOPE = "测试数据（非真实对局）"
+TIER_PREVIEW_CURRENT = {
+    "champion_id": 121, "name_cn": "测试当前英雄",
+    "tier": 0, "tier_label": "OP",
+}
+TIER_PREVIEW_BENCH = [
+    {
+        "slot": slot,
+        "champion_id": 9000 + slot,
+        "name_cn": "测试英雄 %d" % slot,
+        "tier": tier,
+        "tier_label": {0: "OP"}.get(tier, "T%d" % tier),
+    }
+    for slot, tier in enumerate((1, 2, 3, 4, 5, 0, 1, 2, 3, 4), start=1)
+]
+
 JOIN_TIMEOUT = 2.0
 
 
@@ -100,6 +117,8 @@ if PYSIDE6_AVAILABLE:  # pragma: no cover
             self._overlay_user_visible = True
             self._last_overlay_payload: list = []
             self._last_champ_select_tier_signature = None
+            self._tier_badge_preview_active = False
+            self._hotkey = None
             self._last_applied_trace_id = 0
             #: HIDDEN / PREVIEW / LIVE —— 预览期间必须屏蔽真实游戏的清理逻辑
             self.overlay_mode: OverlayMode = OverlayMode.HIDDEN
@@ -172,6 +191,12 @@ if PYSIDE6_AVAILABLE:  # pragma: no cover
                 logger.exception("停止后台任务失败")
 
             # 2) 停止定时器
+            try:
+                if self._hotkey is not None:
+                    self._hotkey.unregister()
+                    self._hotkey = None
+            except Exception:  # noqa: BLE001
+                logger.exception("注销全局快捷键失败")
             try:
                 HUB.unsubscribe(self._hub_listener)
                 self._hub_listener = None
@@ -254,6 +279,7 @@ if PYSIDE6_AVAILABLE:  # pragma: no cover
 
             window.show_overlay()
             window.set_status(True, "Preview")
+            self._tier_badge_preview_active = False
             window.set_champion_tiers(None, [], "")
             self._last_champ_select_tier_signature = None
             window.set_offers(PREVIEW_OFFERS)
@@ -285,11 +311,84 @@ if PYSIDE6_AVAILABLE:  # pragma: no cover
             self.overlay_mode = OverlayMode.HIDDEN
             self._last_overlay_payload = []
             if self.overlay_window is not None:
+                if self._tier_badge_preview_active:
+                    self._tier_badge_preview_active = False
+                    self._last_champ_select_tier_signature = None
+                    try:
+                        self.overlay_window.set_champion_tiers(None, [], "")
+                    except Exception:  # noqa: BLE001
+                        overlay_log.warning("结束 T 级徽章预览失败", exc_info=True)
                 try:
                     self.overlay_window.set_offers([])
                 except Exception:  # noqa: BLE001
                     overlay_log.warning("结束预览失败", exc_info=True)
+            else:
+                self._tier_badge_preview_active = False
             overlay_log.info("Preview finished: reason=%s", reason)
+
+        def show_tier_badge_preview(self, seconds: float = 8.0) -> bool:
+            """在 Overlay 上显示模拟 T 级徽章，用来检查尺寸/间隙/颜色。
+
+            测试数据不会写入 HUB，也不会影响真实对局识别；真实海克斯出现时
+            会被自动打断，结束后恢复显示真实选人徽章（如当前在选人阶段）。
+            """
+            if self.overlay_mode is OverlayMode.PREVIEW:
+                self.finish_preview("TIER_PREVIEW_RESTART")
+            try:
+                window = self.ensure_overlay()
+            except RuntimeError as exc:
+                overlay_log.warning("T 级徽章测试显示失败: %s", exc)
+                return False
+            if window is None:
+                return False
+
+            window.show_overlay()
+            window.set_status(True, "TierBadge Preview")
+            window.set_offers([])
+            self._last_overlay_payload = []
+            window.set_champion_tiers(
+                TIER_PREVIEW_CURRENT, TIER_PREVIEW_BENCH, TIER_PREVIEW_SCOPE)
+            self._last_champ_select_tier_signature = None
+            self._tier_badge_preview_active = True
+            self.overlay_mode = OverlayMode.PREVIEW
+
+            if self._preview_timer is not None:
+                self._preview_timer.stop()
+            timer = QtCore.QTimer()
+            timer.setSingleShot(True)
+            timer.timeout.connect(lambda: self.finish_preview("TIMEOUT"))
+            timer.start(int(seconds * 1000))
+            self._preview_timer = timer
+            if timer not in self._timers:
+                self._timers.append(timer)
+            overlay_log.info(
+                "T 级徽章测试显示 (%.1fs): current=%s bench=%d",
+                seconds, TIER_PREVIEW_CURRENT["tier_label"],
+                len(TIER_PREVIEW_BENCH))
+            return True
+
+        def toggle_tier_badge_preview(self, seconds: float = 8.0) -> bool:
+            """测试按键入口：第一次显示模拟 T 级徽章，再按一次隐藏。"""
+            if (self._tier_badge_preview_active
+                    and self.overlay_mode is OverlayMode.PREVIEW):
+                self.finish_preview("TOGGLE")
+                return True
+            return self.show_tier_badge_preview(seconds)
+
+        def install_tier_preview_hotkey(self) -> bool:
+            """注册全局测试快捷键（F8）切换 T 级徽章测试显示。"""
+            if self._hotkey is not None:
+                return bool(self._hotkey.registered)
+            try:
+                from src.ui.hotkeys import GlobalHotkey
+
+                hotkey = GlobalHotkey(self.toggle_tier_badge_preview)
+                registered = hotkey.register()
+                self._hotkey = hotkey
+                return registered
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("注册 T 级徽章测试快捷键失败: %s", exc)
+                return False
 
         def prepare_reconnect(self) -> None:
             """点「重新连接 LOL」前先结束预览，避免测试数据被当成真实数据。"""
@@ -436,6 +535,15 @@ def run_gui(settings: Settings, args) -> int:
         else:
             feedback("悬浮窗显示失败", error=True)
 
+    def preview_tier_badges() -> None:
+        if controller.toggle_tier_badge_preview(8.0):
+            if controller._tier_badge_preview_active:
+                feedback("T 级徽章测试已显示（再按 F8 或再次点击可隐藏）")
+            else:
+                feedback("T 级徽章测试已隐藏")
+        else:
+            feedback("T 级徽章测试显示失败", error=True)
+
     def toggle_overlay() -> None:
         controller._overlay_user_visible = not controller._overlay_user_visible
         if controller._overlay_user_visible:
@@ -486,6 +594,7 @@ def run_gui(settings: Settings, args) -> int:
 
     controller.window = MainWindow(on_settings=open_settings,
                                    on_preview_overlay=preview_overlay,
+                                   on_preview_tiers=preview_tier_badges,
                                    on_reconnect=reconnect,
                                    on_quit=controller.request_shutdown,
                                    on_debug=open_debug,
@@ -496,6 +605,7 @@ def run_gui(settings: Settings, args) -> int:
 
     controller.tray = TrayIcon(controller.window, on_show_window=show_window,
                                on_toggle_overlay=toggle_overlay,
+                               on_preview_tiers=preview_tier_badges,
                                on_settings=open_settings, on_reconnect=reconnect,
                                on_open_logs=_open_logs,
                                on_quit=controller.request_shutdown,
@@ -522,6 +632,7 @@ def run_gui(settings: Settings, args) -> int:
                data_tier=settings.data.tier,
                overlay_enabled=settings.overlay.enabled)
     controller.start_engine()
+    controller.install_tier_preview_hotkey()
     client_log.info("GUI 启动（托盘常驻），日志目录: %s", paths.user_data_dir())
     app_log.info("[APP] GUI ready")
     # 启动后异步检查更新（不阻塞 LCU/OCR/浮层；UI 已就绪）

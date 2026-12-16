@@ -58,7 +58,8 @@ if PYSIDE6_AVAILABLE:  # pragma: no cover
                      on_reconnect: Callable[[], None],
                      on_open_logs: Callable[[], None],
                      on_quit: Callable[[], None],
-                     on_check_update: Callable[[], None] | None = None) -> None:
+                     on_check_update: Callable[[], None] | None = None,
+                     on_preview_tiers: Callable[[], None] | None = None) -> None:
             super().__init__(_build_icon(), parent)
             self.setToolTip("LOL 海克斯助手")
             self._on_toggle_overlay = on_toggle_overlay
@@ -68,6 +69,7 @@ if PYSIDE6_AVAILABLE:  # pragma: no cover
                 ("显示主窗口", on_show_window),
                 ("检查更新", on_check_update),
                 ("显示/隐藏 Overlay", self._toggle_overlay),
+                ("测试 T 级徽章 (F8)", on_preview_tiers),
                 (None, None),
                 ("设置", on_settings),
                 ("重新连接 LOL", on_reconnect),

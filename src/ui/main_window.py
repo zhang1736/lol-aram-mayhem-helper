@@ -43,7 +43,8 @@ if PYSIDE6_AVAILABLE:  # pragma: no cover
                      on_quit: Callable[[], None],
                      on_debug: Optional[Callable[[], None]] = None,
                      on_check_update: Optional[Callable[[], None]] = None,
-                     current_version: str = "") -> None:
+                     current_version: str = "",
+                     on_preview_tiers: Optional[Callable[[], None]] = None) -> None:
             super().__init__()
             self._on_quit = on_quit
             self._force_quit = False
@@ -88,12 +89,19 @@ if PYSIDE6_AVAILABLE:  # pragma: no cover
             buttons = QtWidgets.QGridLayout()
             for index, (text, slot) in enumerate([
                 ("预览悬浮窗", on_preview_overlay),
+                ("测试 T 级徽章", on_preview_tiers or (lambda: None)),
                 ("设置", on_settings),
                 ("重新连接 LOL", on_reconnect),
                 ("Debug", on_debug or (lambda: None)),
             ]):
                 button = QtWidgets.QPushButton(text)
                 button.clicked.connect(slot)
+                if text.startswith("测试"):
+                    from src.ui.hotkeys import TIER_PREVIEW_HOTKEY_LABEL
+
+                    button.setToolTip(
+                        "全局快捷键 %s：切换 T 级徽章测试显示（显示 8 秒后可再次按键隐藏）"
+                        % TIER_PREVIEW_HOTKEY_LABEL)
                 buttons.addWidget(button, index // 2, index % 2)
             layout.addLayout(buttons)
 

@@ -54,7 +54,8 @@ def test_main_window_constructs_with_expected_buttons(qapp, isolated_home) -> No
                         on_debug=lambda: None)
     labels = [b.text() for b in window.findChildren(QtWidgets.QPushButton)]
     # v1.0.1 起主窗口增加"检查更新"入口（版本与更新区域）
-    assert labels == ["检查更新", "预览悬浮窗", "设置", "重新连接 LOL", "Debug"]
+    assert labels == ["检查更新", "预览悬浮窗", "测试 T 级徽章",
+                      "设置", "重新连接 LOL", "Debug"]
     assert window.version_value.text().startswith("v")
     assert window.update_status.text() == ""
     window.set_feedback("设置已保存")
