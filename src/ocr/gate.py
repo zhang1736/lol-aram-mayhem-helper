@@ -93,6 +93,8 @@ class AugmentScanGate:
         self.offers_visible: bool = False
         #: 对局是否结束
         self.stopped: bool = False
+        #: 游戏窗口是否不在前台（暂停期间冻结门控状态）
+        self.paused: bool = False
 
         self.rearms = 0
         self.history: list[tuple[float, str]] = []
@@ -110,6 +112,8 @@ class AugmentScanGate:
         """当前应该用哪种扫描模式。"""
         if self.stopped:
             return ScanMode.STOPPED
+        if self.paused:
+            return ScanMode.WATCHDOG
         if self.offers_visible:
             return ScanMode.FAST          # 牌面在屏幕上：只跟踪像素变化
         moment = self.clock() if now is None else now
@@ -182,9 +186,36 @@ class AugmentScanGate:
     def note_game_end(self) -> None:
         """对局结束：彻底停止抓屏与 OCR。"""
         self.stopped = True
+        self.paused = False
         self.offers_visible = False
         self.stage_completed = True
         self.close_window(reason="GAME_END")
+
+    # -- 前台暂停 / 恢复 -----------------------------------------------------
+    def pause(self, now: Optional[float] = None) -> None:
+        """游戏窗口不在前台：冻结门控状态，不再用桌面/其他窗口画面驱动检测。"""
+        if self.stopped or self.paused:
+            return
+        self.paused = True
+        # 暂停期间时间仍在流逝，旧的 10s 高频窗口和静默计时都已经失效。
+        self.scan_window_active = False
+        self.window_deadline = None
+        self._stable_since = None
+        self._brightness.clear()
+
+    def resume(self, now: Optional[float] = None,
+               reason: str = "FOREGROUND_RESUMED") -> None:
+        """游戏窗口回到前台：丢弃暂停前的计时，重新武装一个高频扫描窗口。"""
+        moment = self.clock() if now is None else now
+        was_paused = self.paused
+        self.paused = False
+        self._stable_since = None
+        self._brightness.clear()
+        if not was_paused or self.stopped or self.offers_visible:
+            return
+        # 切回游戏后立即重新扫描，不等 SAFETY_REARM 的 20s 周期。
+        self._last_arm_at = float("-inf")
+        self.arm(moment, reason=reason)
 
     def reset(self) -> None:
         """新一局开始。"""
@@ -195,6 +226,7 @@ class AugmentScanGate:
         self.stage_completed = False
         self.offers_visible = False
         self.stopped = False
+        self.paused = False
         self._stable_since = None
         self._brightness.clear()
         self._last_arm_at = float("-inf")
@@ -203,7 +235,7 @@ class AugmentScanGate:
     def observe(self, feature: Optional[BandFeature],
                 now: Optional[float] = None) -> bool:
         """窗口外的廉价检测：返回 True 表示重新进入高频扫描。"""
-        if feature is None or self.stopped or self.offers_visible:
+        if feature is None or self.stopped or self.offers_visible or self.paused:
             return False
         moment = self.clock() if now is None else now
         reason: Optional[str] = None

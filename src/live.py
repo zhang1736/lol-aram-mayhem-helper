@@ -792,7 +792,26 @@ async def play_one_game(settings: Settings, args, client: LcuClient,
                         stats_version,
                         provider.stats_state(session.active_champion_id).value, filled)
 
-            # --- 4) 扫描门控（P0-2）：不该看牌面时绝不 OCR -----------------
+            # --- 4) 前台检查：必须在任何抓屏 / 门控推进之前 ----------------
+            # 切到浏览器/桌面时如果继续走 WATCHDOG，会拿非游戏画面更新
+            # probe 哈希、亮度和布局状态；切回后门控仍停留在错误状态，
+            # 甚至把识别卡死在错误的 3/4 卡布局上。这里直接冻结整个扫描。
+            if not league_game_is_foreground():
+                if not foreground_paused:
+                    foreground_paused = True
+                    gate.pause(now)
+                    augment_log.info("游戏窗口不在前台，暂停 OCR 扫描")
+                HUB.update(scan_mode="PAUSED_FOREGROUND")
+                await pump_qt()
+                await _sleep(gate.interval(ScanMode.WATCHDOG))
+                continue
+            if foreground_paused:
+                foreground_paused = False
+                gate.resume(now)
+                reader.reset_slots("游戏窗口回到前台")
+                augment_log.info("游戏窗口回到前台，恢复 OCR 扫描")
+
+            # --- 4.5) 扫描门控（P0-2）：不该看牌面时绝不 OCR --------------
             gate.update_stage(session.stage, now)
             mode = gate.mode(now)
             if mode is ScanMode.WATCHDOG:
@@ -809,18 +828,6 @@ async def play_one_game(settings: Settings, args, client: LcuClient,
             if mode is ScanMode.STOPPED:
                 gameflow_log.info("扫描已停止（对局结束）")
                 break
-
-            if not league_game_is_foreground():
-                if not foreground_paused:
-                    foreground_paused = True
-                    augment_log.info("游戏窗口不在前台，暂停 OCR 扫描")
-                HUB.update(scan_mode="PAUSED_FOREGROUND")
-                await pump_qt()
-                await _sleep(gate.interval(ScanMode.WATCHDOG))
-                continue
-            if foreground_paused:
-                foreground_paused = False
-                augment_log.info("游戏窗口回到前台，恢复 OCR 扫描")
 
             HUB.update(scan_mode=mode.value)
             scan_started = time.perf_counter()

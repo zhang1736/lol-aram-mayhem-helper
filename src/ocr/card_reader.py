@@ -27,6 +27,9 @@ DEFAULT_REQUIRED_STABLE = 3
 DEFAULT_TIMEOUT = 12.0
 ZERO_MATCH_RECOVERY_SECONDS = 3.0
 CAPTURE_RECOVERY_COOLDOWN_SECONDS = 6.0
+#: 布局只有"部分槽命中"（其余槽迟迟确认不了）时的宽限期。正常换牌动画
+#: 约 0.6s 内会确认完成；超过该时间仍不完整 → 当前 3/4 卡布局可能选错。
+LAYOUT_PARTIAL_GRACE_SECONDS = 1.5
 
 #: 同一个 slot 两次 OCR 之间的硬保护。
 #: 正常情况下优先用"连续两帧相同"快速确认；动画一直变化时由 0.35s
@@ -194,6 +197,8 @@ class CardReader:
         self.layout_count = 3
         self._layout_locked = False
         self._layout_misses = 0
+        #: 当前布局出现"部分命中但长时间无法完整确认"的起始时间
+        self._layout_partial_since: Optional[float] = None
         #: 每个 slot 上次 OCR 的时间
         self._slot_ocr_at: list[float] = [float("-inf")] * 4
         self.slot_states: list[SlotOcrState] = [SlotOcrState.UNCHANGED] * 4
@@ -248,10 +253,10 @@ class CardReader:
             return
         previous = self.layout_count
         self.layout_count = int(count)
-        self._layout_locked = True
         self._layout_misses = 0
         self._last_layout_change_at = self.clock()
         self.reset_slots("布局 %s→%s %s" % (previous, count, reason))
+        self._layout_locked = True
         logger.info("检测到海克斯候选布局: %s 卡", count)
 
     # -- 单次识别 -----------------------------------------------------------
@@ -492,7 +497,28 @@ class CardReader:
         self._slot_hashes = hashes
         self._slot_readings = readings
         layout_fallback_attempted = False
-        if not any(reading.matched for reading in readings):
+        complete_read = bool(readings) and all(reading.matched for reading in readings)
+        any_matched = any(reading.matched for reading in readings)
+        if complete_read:
+            self._layout_misses = 0
+            self._layout_partial_since = None
+            self._layout_locked = True
+        elif any_matched:
+            # 有些槽命中了、其余槽却一直确认不了。正常的单槽换牌/OCR 重试
+            # 会在宽限期内完成；如果一直卡在"部分命中"，很可能是 4 卡 ROI
+            # 在 3 卡界面上碰巧匹配到一个槽（或相反）→ 超时后回退另一布局。
+            self._layout_misses = 0
+            if self._layout_partial_since is None:
+                self._layout_partial_since = now
+            elif now - self._layout_partial_since >= LAYOUT_PARTIAL_GRACE_SECONDS:
+                alternate = 4 if self.layout_count == 3 else 3
+                logger.info("当前 %s 卡布局仅部分匹配且超时，强制尝试 %s 卡布局",
+                            self.layout_count, alternate)
+                self._layout_partial_since = None
+                self._switch_layout(alternate, "局部匹配超时回退")
+                layout_fallback_attempted = True
+        else:
+            self._layout_partial_since = None
             self._layout_misses += 1
             if self._layout_misses >= 2:
                 # 3/4 卡背景差异很大，纯视觉分数在部分皮肤下会出现歧义。
@@ -502,10 +528,7 @@ class CardReader:
                             self.layout_count, alternate)
                 self._switch_layout(alternate, "连续未识别回退")
                 layout_fallback_attempted = True
-        else:
-            self._layout_misses = 0
-            self._layout_locked = True
-        if any(reading.matched for reading in readings):
+        if any_matched:
             self._zero_match_streak = 0
             self._zero_match_since = None
         else:
@@ -551,7 +574,9 @@ class CardReader:
         self._zero_match_since = None
         self._layout_locked = False
         self._layout_misses = 0
+        self._layout_partial_since = None
         self._probe_hash = None
+        self._slot_ocr_at = [float("-inf")] * 4
         # 保留 _slot_readings（已确认快照），只丢弃帧缓存。
         self._slot_hashes = None
         self._slot_sample_hash = [None, None, None, None]
@@ -568,6 +593,13 @@ class CardReader:
 
         用于：新一局 / 新的海克斯阶段（要求 C：首次进入必须全量识别）。
         """
+        # 重新允许视觉布局检测：如果之前把布局锁在了错误的数量上
+        # （例如 4 卡 ROI 在 3 卡界面上只碰巧命中一个槽），这里必须解锁，
+        # 否则后续整局都会拿错误 ROI 识别而永远匹配不上。
+        self._layout_locked = False
+        self._layout_misses = 0
+        self._layout_partial_since = None
+        self._slot_ocr_at = [float("-inf")] * 4
         self._slot_hashes = None
         self._slot_readings = None
         self._slot_ref_image = [None] * 4

@@ -9,7 +9,9 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from src.overlay.tier_badges import (  # noqa: E402
+    BENCH_BADGE_GAP_RATIO,
     BENCH_SLOT_COUNT,
+    BENCH_SLOT_STEP_X,
     bench_tier_badge_size,
     bench_tier_badge_positions,
     current_tier_badge_size,
@@ -37,7 +39,7 @@ def test_bench_badge_positions_keep_lcu_order() -> None:
     positions = bench_tier_badge_positions(1280, 720, width, height)
     assert len(positions) == BENCH_SLOT_COUNT
     assert [left for left, _top in positions] == [
-        363, 430, 497, 564, 631, 698, 765, 832, 899, 966,
+        360, 427, 494, 561, 628, 695, 762, 829, 896, 963,
     ]
     assert all(current[0] < following[0]
                for current, following in zip(positions, positions[1:]))
@@ -55,8 +57,19 @@ def test_bench_badge_positions_scale_without_accumulating_drift() -> None:
 def test_tier_badges_are_compact_and_scale_with_client_window() -> None:
     assert current_tier_badge_size(1280, 720) == (30, 19)
     assert current_tier_badge_size(2560, 1440) == (60, 38)
-    assert bench_tier_badge_size(1280, 720) == (30, 19)
-    assert bench_tier_badge_size(2560, 1440) == (60, 38)
+    assert bench_tier_badge_size(1280, 720) == (37, 19)
+    assert bench_tier_badge_size(2560, 1440) == (75, 38)
+
+
+@pytest.mark.parametrize("width,height", [(1280, 720), (1920, 1080), (2560, 1440)])
+def test_bench_badge_gap_is_four_fifths_of_current(width, height) -> None:
+    """席位中心不动（不跟丢英雄），相邻徽章的空白间隙缩为当前 4/5。"""
+    step = width * BENCH_SLOT_STEP_X / 1280
+    old_width, _ = current_tier_badge_size(width, height)
+    new_width, _ = bench_tier_badge_size(width, height)
+    old_gap = step - old_width
+    new_gap = step - new_width
+    assert new_gap == pytest.approx(old_gap * BENCH_BADGE_GAP_RATIO, abs=1.0)
 
 
 def test_champion_tier_widgets_are_positioned_per_bench_slot(qapp) -> None:

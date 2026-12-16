@@ -27,6 +27,9 @@ BENCH_SLOT_COUNT = 10
 BENCH_FIRST_CENTER_X = 378
 BENCH_SLOT_STEP_X = 67
 BENCH_BADGE_TOP_Y = 66
+#: 相邻备选席徽章之间的间隙收紧比例（相对当前间隙）。徽章仍需保持
+#: 以各自席位中心对齐，因此通过加宽徽章本体来缩小视觉间隙。
+BENCH_BADGE_GAP_RATIO = 4 / 5
 
 #: 当前已选英雄：挂在英雄中文名下方。
 CURRENT_BADGE_CENTER_X = 640
@@ -52,9 +55,13 @@ def current_tier_badge_size(client_width: int,
 
 def bench_tier_badge_size(client_width: int,
                           client_height: int) -> tuple[int, int]:
-    """顶部备选席徽章尺寸，与当前英雄徽章保持一致。"""
-    width = max(28, round(int(client_width) * 30 / CHAMP_SELECT_BASE_WIDTH))
-    height = max(18, round(int(client_height) * 19 / CHAMP_SELECT_BASE_HEIGHT))
+    """顶部备选席徽章尺寸：保持居中于席位，把相邻徽章间隙缩为当前 4/5。"""
+    base_width, height = current_tier_badge_size(client_width, client_height)
+    slot_step = (BENCH_SLOT_STEP_X * int(client_width)
+                 / CHAMP_SELECT_BASE_WIDTH)
+    current_gap = max(0.0, slot_step - base_width)
+    width = round(slot_step - current_gap * BENCH_BADGE_GAP_RATIO)
+    width = max(base_width, int(width))
     return width, height
 
 
