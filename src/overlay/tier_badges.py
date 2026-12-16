@@ -21,14 +21,16 @@ TIER_BADGE_COLORS = {
 CHAMP_SELECT_BASE_WIDTH = 1280
 CHAMP_SELECT_BASE_HEIGHT = 720
 
-#: 顶部备选席：第一格中心 x=378，槽位中心间距精确按 67px；徽章紧贴格子下沿。
-#: 不能用 67.5px，否则第 6~10 个徽章会累计右偏 3~5px。
+#: 顶部备选席 10 个格子在 1280x720 客户端内的实测中心 x（逐格截图量取）。
+#: 旧值按 67px 等距推算，从第 2 格起每格右偏约 8.5px，到第 10 格累计偏离 42px；
+#: 实际格子宽 50px、中心步长约 58.56px（不是 67px）。
 BENCH_SLOT_COUNT = 10
-BENCH_FIRST_CENTER_X = 378
-BENCH_SLOT_STEP_X = 67
+BENCH_SLOT_CENTERS_X = (377, 435, 494, 552, 611, 670, 728, 787, 846, 904)
+BENCH_FIRST_CENTER_X = BENCH_SLOT_CENTERS_X[0]
+BENCH_SLOT_STEP_X = ((BENCH_SLOT_CENTERS_X[-1] - BENCH_SLOT_CENTERS_X[0])
+                     / (BENCH_SLOT_COUNT - 1))
 BENCH_BADGE_TOP_Y = 66
-#: 相邻备选席徽章之间的间隙收紧比例（相对当前间隙）。徽章仍需保持
-#: 以各自席位中心对齐，因此通过加宽徽章本体来缩小视觉间隙。
+#: 相邻徽章左右空白相对修正前（37px@1280）收紧后的目标比例。
 BENCH_BADGE_GAP_RATIO = 4 / 5
 
 #: 当前已选英雄：挂在英雄中文名下方。
@@ -55,14 +57,13 @@ def current_tier_badge_size(client_width: int,
 
 def bench_tier_badge_size(client_width: int,
                           client_height: int) -> tuple[int, int]:
-    """顶部备选席徽章尺寸：保持居中于席位，把相邻徽章间隙缩为当前 4/5。"""
-    base_width, height = current_tier_badge_size(client_width, client_height)
-    slot_step = (BENCH_SLOT_STEP_X * int(client_width)
-                 / CHAMP_SELECT_BASE_WIDTH)
-    current_gap = max(0.0, slot_step - base_width)
-    width = round(slot_step - current_gap * BENCH_BADGE_GAP_RATIO)
-    width = max(base_width, int(width))
-    return width, height
+    """顶部备选席徽章尺寸：与当前英雄徽章一致。
+
+    真实席位中心间距约 58.56px@1280，30px 宽的徽章两侧空白约 28.6px
+    （约为修正前 37px 间隙的 4/5）。之前把间距当成 67px 并加宽徽章，
+    只是让间隙看起来变小，整体仍然向右漂移；现在位置按实测中心修正。
+    """
+    return current_tier_badge_size(client_width, client_height)
 
 
 def current_tier_badge_position(client_width: int, client_height: int,
@@ -89,7 +90,7 @@ def bench_tier_badge_positions(client_width: int, client_height: int,
     top = round(BENCH_BADGE_TOP_Y * scale_y)
     positions: list[tuple[int, int]] = []
     for index in range(BENCH_SLOT_COUNT):
-        center_x = (BENCH_FIRST_CENTER_X + BENCH_SLOT_STEP_X * index) * scale_x
+        center_x = BENCH_SLOT_CENTERS_X[index] * scale_x
         # 宽度为奇数时不能再用 round(center - width/2)，否则银行家舍入会左偏。
         positions.append((round(center_x) - badge_width // 2, top))
     return positions
@@ -103,4 +104,5 @@ __all__ = [
     "current_tier_badge_position",
     "bench_tier_badge_positions",
     "BENCH_SLOT_COUNT",
+    "BENCH_SLOT_CENTERS_X",
 ]
