@@ -7,8 +7,8 @@ Day 1 实测确认：
   英雄统计  GET /api/{region}/champions/aram/{championId}/none?tier={tier}
             mode 必须用 "aram"（"aram_mayhem" 会 422）
 
-证书：本机 httpx 自带的 certifi 不被信任，优先使用导出的
-      certs/windows_ca_bundle.pem，缺失时回退默认行为。
+证书：优先使用 Windows 系统证书库（会随系统更新/安全软件根证书变化），
+      同时并入随包导出的 certs/windows_ca_bundle.pem 作为补充。
 """
 
 from __future__ import annotations
@@ -36,22 +36,26 @@ CHAMPION_TIER_LIST_PATH = "/api/{region}/champions/aram"
 def verify_option():
     """httpx 的 verify 参数。
 
-    优先级（2026-09-22 实测三种方式都能连上 OP.GG）：
-        1. 导出的 Windows CA bundle（certs/windows_ca_bundle.pem）
-        2. 系统证书库（ssl.create_default_context()）—— 打包版如果没带上 certs，
-           也**不要**退回 httpx 自带的 certifi（本项目实测本机不被信任）
-        3. True（最后兜底）
+    不能只信任随包导出的静态 CA bundle：它是发布时从某台机器导出的快照，
+    系统后来新增的根证书（例如杀毒软件/代理的 HTTPS 中间证书）不会出现在
+    旧 bundle 里，GitHub 检查更新就会报 "self-signed certificate in
+    certificate chain"。因此每次从系统证书库创建 SSLContext，再把静态
+    bundle 合入作为补充，两者取并集。
     """
-    if CA_BUNDLE.exists():
-        return str(CA_BUNDLE)
     try:
         import ssl
 
         context = ssl.create_default_context()
-        logger.info("CA bundle 缺失，改用系统证书库校验 TLS")
+        if CA_BUNDLE.exists():
+            try:
+                context.load_verify_locations(cafile=str(CA_BUNDLE))
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("加载随包 CA bundle 失败（继续使用系统证书库）: %s", exc)
         return context
     except Exception as exc:  # noqa: BLE001
-        logger.warning("无法创建系统证书上下文，回退默认校验: %s", exc)
+        logger.warning("无法创建系统证书上下文: %s", exc)
+        if CA_BUNDLE.exists():
+            return str(CA_BUNDLE)
         return True
 
 
