@@ -12,7 +12,7 @@
 ## 安装
 
 1. 从 [GitHub Releases](https://github.com/zhang1736/lol-aram-mayhem-helper/releases/latest)
-   下载 `LOLHexHelper-v1.0.6.zip`
+   下载 `LOLHexHelper-v1.0.7.zip`
 2. 解压到任意目录（例如 `D:\LOL海克斯助手`）
 3. 完成
 
@@ -177,9 +177,9 @@ Copy-Item README.md dist\LOL海克斯助手\README.md
 
 # 生成更新包（完整 + 增量）与 manifest 模板
 & ".venv\Scripts\python.exe" tools\make_release.py `
-    --app-dir "dist\LOL海克斯助手" --version 1.0.6 `
-    --notes "release\notes-v1.0.6.md" --out "release\1.0.6" `
-    --previous "build\old-v1.0.5\LOL海克斯助手" --from-version 1.0.5 `
+    --app-dir "dist\LOL海克斯助手" --version 1.0.7 `
+    --notes "release\notes-v1.0.7.md" --out "release\1.0.7" `
+    --previous "build\old-v1.0.6\LOL海克斯助手" --from-version 1.0.6 `
     --exclude-from-incremental "Updater.exe"
 ```
 
